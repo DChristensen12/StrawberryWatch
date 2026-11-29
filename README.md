@@ -5,7 +5,7 @@
 <p>A modular anomaly detection & alerting system for monitoring the Strawberry Creek urban watershed</p>
 
 <p align="center">
-  <img src="assets/logos/SCMGlogo.jpg" width="575">
+  <img src="assets/logos/StrawberryWatch_Logo.png" width="234">
 </p>
 
 <p><a href="https://github.com/DChristensen12/StrawberryWatch/actions/workflows/lint.yml"><img src="https://github.com/DChristensen12/StrawberryWatch/actions/workflows/lint.yml/badge.svg" alt="CI"></a> <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff"></a> <a href="https://github.com/pre-commit/pre-commit"><img src="https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white" alt="pre-commit"></a> <img src="https://img.shields.io/badge/python-3.12%2B-blue?logo=python&logoColor=white" alt="Python 3.12+"> <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-EE87A0" alt="License: Apache 2.0"></a></p>
@@ -16,6 +16,13 @@ This repository is the research and development counterpart to the production mo
 
 New here? Start with the [User Manual](USER_MANUAL.md). StrawberryWatch is deployed on the SCMG Website (as of 2026-10-22).
 
+## Strawberry Creek Monitoring Group
+
+<p align="center">
+  <img src="assets/logos/SCMGlogo.jpg" width="575">
+</p>
+
+The Strawberry Creek Monitoring Group is a research group under UC Berkeley's Office of Environment, Health & Safety and is funded by The Green Initiative Fund!
 
 ## The Creek
 
