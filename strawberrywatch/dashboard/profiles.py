@@ -21,10 +21,17 @@ class Profile:
     checks_here: bool
     # Each model's minutes between alerts, in Advanced settings
     alert_gaps: bool = False
+    # In the bar, from static/
+    logo: str = "scmg-logo.png"
 
 
 LOCAL = Profile(name="local", email_in_env=True, token_login=True, checks_here=True)
 
 WEBSITE = Profile(
-    name="website", email_in_env=False, token_login=False, checks_here=False, alert_gaps=True
+    name="website",
+    email_in_env=False,
+    token_login=False,
+    checks_here=False,
+    alert_gaps=True,
+    logo="strawberrywatch-logo.png",
 )

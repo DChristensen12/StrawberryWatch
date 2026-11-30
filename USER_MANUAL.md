@@ -1083,9 +1083,11 @@ inventory's errors are.
 
 A sensor alert means a probe needs attention, not that the creek changed. The
 data checks raise one in six cases: (1) a reading the screen failed, such as a
--9999 or a reading outside what the probe can report, (2) a depth between -25
-and -250 mm, where the probe is possibly out of the water, (3) a feed with no
-reading for longer than `staleness_hours`, (4) a level that moved by a factor
+-9999, a reading outside what the probe can report, or conductivity under
+`out_of_water_conductivity` (10 µS/cm), which a probe in air gives, (2) a
+depth between -25 and -250 mm, where the probe is possibly out of the water,
+(3) a feed with no reading for longer than `staleness_hours`, (4) a level that
+moved by a factor
 of 3 or more against the sensor's reviewed history, as a unit change or
 recalibration would, (5) two days in a row with a daily range far below its
 normal, as a fouled or stuck probe would give, and (6) conductivity unchanged

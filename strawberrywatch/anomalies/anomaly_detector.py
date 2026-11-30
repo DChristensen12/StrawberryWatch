@@ -142,14 +142,13 @@ def _extract_real_mask(df_original, timestamps, location_to_idx):
     return real_mask
 
 
-def _rain_adjust_level_k(k, timestamps, rain_series):
+def _rain_adjust_level_k(k, rain_multipliers):
     """
-    Hook for Rule 2's rain handling, a no-op for now. Rain raises the forecast
-    error and the actual level for different reasons, and borrowing Rule 1's
-    multiplier isn't obviously right. The deployment battery will say
-    whether Rule 2 needs anything here.
+    Rule 2's line, raised by Rule 1's rain multipliers when the checkpoint asks
+    for it with level_line_in_rain. Storms dilute the creek, and replayed from
+    June 2025 to November 2026, 180 of 190 level alerts began within 48 h of rain.
     """
-    return np.full(len(timestamps), float(k))
+    return float(k) * np.asarray(rain_multipliers, dtype=float)
 
 
 def _longest_run(bool_array):
@@ -311,9 +310,9 @@ def detect_anomalies(
             results[site] = {"judged": False, "reason": "insufficient_real_data", "n_real": n_real}
             continue
 
-        real_ts = timestamps[real]
         rain_mult_real = rain_multipliers[real]
-        level_k_real = _rain_adjust_level_k(op["level_shift_k"], real_ts, rain_series)
+        level_rain = rain_mult_real if metadata.get("level_line_in_rain") else np.ones(n_real)
+        level_k_real = _rain_adjust_level_k(op["level_shift_k"], level_rain)
 
         rule1 = _rule1_forecast_residual(
             errors[real, node_idx],

@@ -90,7 +90,7 @@ def _score_node(predictions, targets, node_idx, cond_idx, site, real_ts, rain_se
         "peak_deviation": float("nan"),
     }
     if cond_median.get(site) is not None and cond_iqr.get(site) is not None:
-        level_k = ad._rain_adjust_level_k(ad.LEVEL_SHIFT_K, real_ts, rain_series)
+        level_k = ad._rain_adjust_level_k(ad.LEVEL_SHIFT_K, rain_mult)
         rule2 = ad._rule2_level_shift(levels_node, cond_median[site], cond_iqr[site], level_k)
 
     flagged = rule1["flagged"] or rule2["flagged"]

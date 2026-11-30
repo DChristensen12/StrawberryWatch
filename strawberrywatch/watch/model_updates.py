@@ -6,6 +6,7 @@ with fingerprints in strawberrywatch/watch/model_files.sha256.json. An update
 downloads the files whose fingerprints changed, checks each one, and test-runs
 the model on a past event before switching to it. Each update gets its own
 folder, and the last one can be undone. Only model files are downloaded, not code.
+Each model's files are labelled with the last commit on main that changed them.
 
     python -m strawberrywatch.watch.model_updates --by ana
 """
@@ -43,6 +44,8 @@ TEST_EVENT = "anomaly_2025_09_10_overnight_sf"
 
 # In the store's prefs, where all of the website's processes see it
 VERSIONS = "model_versions:{}"
+# The commit each set of a model's files came from, by their fingerprints
+SOURCES = "model_sources:{}"
 STATE = "model_update_state"
 LOG = "model_update_log"
 # An update still marked running after this long died without saying so
@@ -108,6 +111,21 @@ class GitHub:
             raise UpdateError("that isn't a commit")
         return self._get(f"https://raw.githubusercontent.com/{self.repo}/{commit}/{path}")
 
+    def file_commits(self, path, ref):
+        """(commit, time) for each commit up to ref that changed path, newest first."""
+        import urllib.parse
+
+        if not re.fullmatch(r"[0-9a-f]{40}", ref):
+            raise UpdateError("that isn't a commit")
+        query = urllib.parse.urlencode({"path": path, "sha": ref, "per_page": 100})
+        data = self._get(f"https://api.github.com/repos/{self.repo}/commits?{query}")
+        try:
+            return [
+                (c["sha"], _seconds(c["commit"]["committer"]["date"])) for c in json.loads(data)
+            ]
+        except (ValueError, KeyError, TypeError):
+            raise UpdateError("GitHub's list of commits couldn't be read") from None
+
     def _get(self, url, accept=None):
         import urllib.error
         import urllib.request
@@ -121,6 +139,10 @@ class GitHub:
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 raise NotOnGitHub(f"{url.rsplit('/', 1)[-1]} isn't on GitHub yet") from None
+            if exc.code in (403, 429) and exc.headers.get("X-RateLimit-Remaining") == "0":
+                raise UpdateError(
+                    "GitHub's limit of 60 lookups an hour was reached. Try again in an hour"
+                ) from None
             raise UpdateError(f"GitHub answered {exc.code}") from None
         except OSError as exc:
             raise UpdateError(f"couldn't reach GitHub ({type(exc).__name__})") from None
@@ -173,6 +195,19 @@ class FolderGitHub:
         if not file.is_file():
             raise NotOnGitHub(f"{Path(path).name} isn't on GitHub yet")
         return file.read_bytes()
+
+    def file_commits(self, path, ref):
+        # One commit, made when the fingerprint list was last written
+        if self.offline:
+            raise UpdateError("couldn't reach GitHub")
+        if ref != self.latest() or not (self.folder / path).is_file():
+            return []
+        return [(ref, (self.folder / HASHES_IN_REPO).stat().st_mtime)]
+
+
+def _seconds(text):
+    """Seconds since 1970 from GitHub's 2026-11-24T02:16:42Z."""
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 
 
 # Which files each model uses
@@ -228,6 +263,61 @@ def running_hashes(store, name):
         return dict(update["hashes"])
     installed = installed_hashes()
     return {f: installed.get(f) for f in _files(name)}
+
+
+def on_disk(store, name, base=None):
+    """Fingerprints of the files a check would load, None for a missing one."""
+    folder = model_folder(store, name, base)
+    return {
+        f: sha256((folder / f).read_bytes()) if (folder / f).is_file() else None
+        for f in _files(name)
+    }
+
+
+def source_commit(source, name, hashes, ref):
+    """
+    (commit, time) of the newest commit up to ref that changed one of a model's
+    files to the contents in hashes. None when one of them isn't on the branch.
+    """
+    found = []
+    for file in _files(name):
+        path = f"{FILES_IN_REPO}/{name}/{file}"
+        for commit, at in source.file_commits(path, ref):
+            try:
+                same = sha256(source.read(commit, path)) == hashes.get(file)
+            except NotOnGitHub:
+                # this commit deleted it
+                continue
+            if same:
+                found.append((at, commit))
+                break
+        else:
+            return None
+    at, commit = max(found)
+    return commit, at
+
+
+def _sources(store, name):
+    try:
+        return json.loads(store.pref(SOURCES.format(name)) or "[]")
+    except ValueError:
+        return []
+
+
+def source_of(store, name):
+    """
+    {"commit", "at"} for the files a model runs on, with commit None when they
+    aren't on main. None until an update has looked them up.
+    """
+    hashes = running_hashes(store, name)
+    return next((s for s in reversed(_sources(store, name)) if s["hashes"] == hashes), None)
+
+
+def _remember(store, name, hashes, found):
+    commit, at = found or (None, None)
+    kept = [s for s in _sources(store, name) if s["hashes"] != hashes]
+    kept.append({"hashes": hashes, "commit": commit, "at": at})
+    store.set_pref(SOURCES.format(name), json.dumps(kept[-20:]))
 
 
 # Saved versions. One folder each under checkpoints/saved/<model>/, never edited
@@ -369,12 +459,23 @@ def update_all(store, models, base, source, by=None, test=test_run, clock=time.t
 
     from strawberrywatch.watch import runner
 
-    updated, problems = [], []
+    updated, problems, unlooked = [], [], []
     for model in models:
         folder = Path(base) / UPDATES / commit / model.name
         files = _files(model.name)
         wanted = {f: remote.get(f) for f in files}
-        if wanted == running_hashes(store, model.name):
+        running = running_hashes(store, model.name)
+        # Up to date means the files a check loads are main's too
+        if wanted == running and on_disk(store, model.name, base) == running:
+            known = source_of(store, model.name)
+            if known is None or known["commit"] is None:
+                try:
+                    found = source_commit(source, model.name, running, commit)
+                    _remember(store, model.name, running, found)
+                except UpdateError as exc:
+                    unlooked.append(
+                        f"Couldn't look up which GitHub commit {model.title}'s files are from: {exc}."
+                    )
             continue
         try:
             if None in wanted.values():
@@ -384,6 +485,9 @@ def update_all(store, models, base, source, by=None, test=test_run, clock=time.t
                 folder.mkdir(parents=True, exist_ok=True)
                 (folder / runner.HASHES).write_text(json.dumps(remote, indent=2, sort_keys=True))
             _download(source, commit, model.name, files, wanted, folder)
+            found = source_commit(source, model.name, wanted, commit)
+            if found is None:
+                raise UpdateError("GitHub's history of its files couldn't be found")
             test(model.name, folder)
         except UpdateError as exc:
             problems.append(f"{model.title} wasn't updated: {exc}. It keeps the files it had.")
@@ -398,8 +502,14 @@ def update_all(store, models, base, source, by=None, test=test_run, clock=time.t
                 "installed": {f: installed.get(f) for f in files},
             }
         ]
+        _remember(store, model.name, wanted, found)
         store.set_pref(VERSIONS.format(model.name), json.dumps(updates))
-        _log(store, clock(), f"{model.title} updated from GitHub ({commit[:7]})", by)
+        _log(
+            store,
+            clock(),
+            f"{model.title} updated to the files from GitHub commit {found[0][:7]}",
+            by,
+        )
         updated.append(model.title)
 
     if updated:
@@ -410,7 +520,7 @@ def update_all(store, models, base, source, by=None, test=test_run, clock=time.t
         headline = "No models were updated."
     else:
         headline = "All models are already up to date."
-    return _finish(store, by, started, commit, headline, problems)
+    return _finish(store, by, started, commit, headline, problems + unlooked)
 
 
 def undo(store, name, by=None, clock=time.time):

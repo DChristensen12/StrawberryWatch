@@ -6,6 +6,7 @@ from datetime import datetime
 import pytest
 from werkzeug.test import Client
 
+from strawberrywatch import inventory as inv
 from strawberrywatch.dashboard import create_app, examples, mail, profiles, view
 from strawberrywatch.dashboard.security import SiteLogin
 from strawberrywatch.integrations.scmg_website import NoWatcher
@@ -385,7 +386,43 @@ def test_night_herons_list_is_copied_once(models, tmp_path):
     assert again.status_code == 404
 
 
-def test_the_html_email_has_both_logos_and_an_unsubscribe_link():
+def test_an_alert_email_gives_the_reading_and_the_48_h_mean(tmp_path):
+    store = st.Store(tmp_path / "s")
+    first = NOW - 6 * H
+    # 300 for two days, then 450 from the alert on. Before the 48 hours, 1000
+    before = [first - k * 900 for k in range(1, 48 * 4 + 1)]
+    rows = [("south_fork_1", t, 300.0, None, None, None, None, None) for t in before]
+    rows.append(("south_fork_1", first - 49 * H, 1000.0, None, None, None, None, None))
+    rows += [
+        ("south_fork_1", first + k * 900, 450.0, None, None, None, None, None) for k in range(4)
+    ]
+    store.save_readings(rows)
+    item = {
+        "site": "south_fork_1",
+        "variable": "conductivity",
+        "first_over": first,
+        "last_over": first + H,
+        "check_source": "site",
+    }
+    said = view.reading_numbers(store, item)
+    assert said == "The reading was 450 µS/cm and the 48-h mean was 300 µS/cm."
+    view_ = {
+        "label": "conductivity",
+        "site": "south_fork_1",
+        "site_name": "South Fork 1",
+        "happened": "Conductivity jumped.",
+        "title": "Dusk Crayfish",
+        "extras": ["Only this site changed."],
+        "numbers": said,
+    }
+    _, _, blocks = mail.alert_parts([view_], inv.load())
+    # Above what the support modules said
+    assert blocks[0]["extras"] == [said, "Only this site changed."]
+    # No readings before the alert, no sentence
+    assert view.reading_numbers(store, {**item, "first_over": first - 60 * H}) is None
+
+
+def test_the_html_email_has_its_logos_and_an_unsubscribe_link():
     text, html = mail.alert_email(
         "Subject", "New alert in Strawberry Creek.", [], "https://x/unsubscribe/t"
     )
@@ -393,7 +430,7 @@ def test_the_html_email_has_both_logos_and_an_unsubscribe_link():
     email = mail.cloudflare_email(
         "watch@example.org", "ana@example.org", "Subject", text, html, "https://x/unsubscribe/t"
     )
-    assert {a["content_id"] for a in email["attachments"]} == {"emblem", "sponsors"}
+    assert {a["content_id"] for a in email["attachments"]} == {"emblem", "logo", "sponsors"}
     assert all(a["disposition"] == "inline" and a["content"] for a in email["attachments"])
     assert email["headers"] == {"List-Unsubscribe": "<https://x/unsubscribe/t>"}
     # Cloudflare turns down a whole email over an http:// unsubscribe link

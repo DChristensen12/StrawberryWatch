@@ -54,7 +54,10 @@ COVERAGE_WARN = 0.6
 
 RULE_WORDS = {
     "forecast_residual": ("Forecast threshold", "How far a reading is from the model's forecast."),
-    "level_shift": ("Sudden-change threshold", "A sudden change that lasts."),
+    "level_shift": (
+        "Sudden-change threshold",
+        "How far a reading is from the site's usual level over the past 14 days.",
+    ),
     "combined_fisher": (
         "Threshold",
         "How unusual each sensor's last 6 hours are, with all its tests combined.",

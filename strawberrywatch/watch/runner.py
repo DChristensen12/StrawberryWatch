@@ -91,6 +91,23 @@ def load_detector(name, folder=None):
     return cls.cached(folder, device="cpu")
 
 
+def _daily_fit(store, name, detector, inventory, now):
+    """baseline.daily over the screened levels, or None when they can't be read."""
+    from strawberrywatch.watch import baseline, model_updates
+
+    def read(start, end):
+        tables = _screened(*data_levels.read(store, list(detector.table_names), start, end))
+        return baseline.above_floor(tables, inventory.out_of_water_conductivity)
+
+    try:
+        files = model_updates.running_hashes(store, name)
+        days = detector.refit_days
+        return baseline.daily(store, now, name, read, detector.refit_daily, files, days)
+    except Exception as exc:
+        logger.warning("couldn't refit %s for today, keeping its calibration: %s", name, exc)
+        return None
+
+
 def configure_rain(detector, model, rain_on, multiplier):
     """Hand a detector this check's rain settings, as rain_params or a rain_gate dict."""
     if hasattr(detector, "set_rain_gate"):
@@ -356,6 +373,14 @@ def run_check(
             except Exception as exc:
                 failed[model.name] = f"{model.title} didn't run: {_plain(exc)}"
         store.set_pref(RUNNING, "")
+        for name, detector in loaded.items():
+            if hasattr(detector, "use_daily"):
+                # Only when its files ask for it. A replay has no history before its
+                # window and keeps the calibrated fit
+                refit = getattr(detector, "refits_daily", False) and from_levels
+                detector.use_daily(
+                    _daily_fit(store, name, detector, inventory, clock()) if refit else None
+                )
         wants = any(getattr(d, "wants_weather", False) for d in loaded.values()) or applied["rain"]
         weather = None
         if wants and loaded and from_levels:

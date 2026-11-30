@@ -411,9 +411,17 @@ def _record(store, kind, people, results, subject, check_id=None):
 
 def alert(store, inventory, items):
     """Subject and plain-text body for one check's alerts, for the local list."""
-    views = [view.item_view(store, item, None) for item in items]
+    views = email_views(store, items)
     subject, opener, blocks = alert_parts(views, inventory)
     return subject, as_text(opener, blocks, FOOTER)
+
+
+def email_views(store, items):
+    """What the pages say about each alert, plus its reading and the mean before it."""
+    return [
+        {**view.item_view(store, item, None), "numbers": view.reading_numbers(store, item)}
+        for item in items
+    ]
 
 
 def alert_parts(views, inventory):
@@ -432,7 +440,7 @@ def alert_parts(views, inventory):
             {
                 "heading": f"{v['label'].capitalize()} alert at {place}",
                 "sentence": f"{v['happened']} Flagged by {v['title']}.",
-                "extras": list(v["extras"]),
+                "extras": ([v["numbers"]] if v.get("numbers") else []) + list(v["extras"]),
             }
         )
     return subject, opener, blocks
@@ -571,7 +579,11 @@ def test(store, only=None):
 SENDER_NAME = "StrawberryWatch"
 WEBSITE_FOOTER = "You're getting this because you're on StrawberryWatch's alert list."
 # Inline images. Mail apps show them without fetching from the web
-LOGOS = {"emblem": "email/emblem.png", "sponsors": "email/sponsors.png"}
+LOGOS = {
+    "emblem": "email/emblem.png",
+    "logo": "email/strawberrywatch.png",
+    "sponsors": "email/sponsors.png",
+}
 INLINE = {name: f"cid:{name}" for name in LOGOS}
 _templates = None
 
@@ -673,7 +685,7 @@ def website_alert(store, inventory, check_id, address, items=None):
         people = [p for p in everyone if chosen[p["id"]]]
         if not items or not people:
             return
-        views = [view.item_view(store, item, None) for item in items]
+        views = email_views(store, items)
         # The log keeps one subject per check, the one for every alert in it
         subject, _, _ = alert_parts(views, inventory)
 

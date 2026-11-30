@@ -29,6 +29,8 @@ from strawberrywatch.serving.contract import (
 logger = logging.getLogger(__name__)
 
 CALIBRATION = "water_strider_calibration.json"
+# The newest calibration layout this code reads. One without it is 1, and 2 adds daily_profile
+FORMAT_VERSION = 2
 
 _cache = {}
 _cache_lock = threading.Lock()
@@ -58,6 +60,7 @@ class WaterStriderDetector:
         self.gate = RainGate.from_dict({"base_threshold": 1.0, **(rain_gate or {})})
         self.rates = {rule: ws_model.Q_TOTAL for rule in self.RULES}
         self.typed = {}
+        self.daily_profiles = {}
 
     @classmethod
     def load(cls, checkpoint_dir, device="cpu", **kw):  # noqa: ARG003 (the contract passes it)
@@ -71,6 +74,12 @@ class WaterStriderDetector:
         calibration = json.loads(path.read_text())
         if calibration.get("model") != "water_strider" or not calibration.get("sensors"):
             raise DetectorError(f"{path} isn't a Water Strider calibration")
+        version = calibration.get("format_version", 1)
+        if not isinstance(version, int) or version > FORMAT_VERSION:
+            raise CheckpointError(
+                f"{path} is format {version}, and this StrawberryWatch reads up to "
+                f"{FORMAT_VERSION}. It needs a newer StrawberryWatch installed first."
+            )
         return cls(calibration, **kw)
 
     @classmethod
@@ -114,6 +123,50 @@ class WaterStriderDetector:
         """
         self.rates = {rule: float((rates or {}).get(rule, ws_model.Q_TOTAL)) for rule in self.RULES}
         self.typed = {key: float(z) for key, z in (thresholds or {}).items()}
+
+    @property
+    def refits_daily(self):
+        return bool(self.calibration.get("daily_profile"))
+
+    @property
+    def refit_days(self):
+        return int(self.params["profile_days"])
+
+    def refit_daily(self, tables, end):
+        """
+        Each sensor's daily profile from the profile_days before end, {key: profile},
+        refitted the way the calibration did each day before fitting its lines.
+        A sensor seen on fewer than three of those days keeps the stored one.
+        """
+        from strawberrywatch.ingest.raw_data_loader import tidy_channels
+
+        start = end - pd.Timedelta(days=int(self.params["profile_days"]))
+        out = {}
+        for key, entry in self.calibration["sensors"].items():
+            raw = tables.get(entry["site"])
+            if raw is None or raw.empty:
+                continue
+            frame = tidy_channels(utc_indexed(entry["site"], raw))
+            if entry["variable"] not in frame.columns:
+                continue
+            values = ws_model.on_grid(frame[entry["variable"]])
+            values = values[values.index < end]
+            if values.dropna().empty:
+                continue
+            raw_values = values.to_numpy(dtype=float)
+            above = raw_values - ws_model.level(raw_values, self.params)
+            recent = (values.index >= start) & np.isfinite(above)
+            seen = values.index[recent].tz_convert("America/Los_Angeles").normalize()
+            if seen.nunique() < 3:
+                continue
+            keep = values.index >= start
+            _, latest = ws_model.rolling_profiles(values.index[keep], above[keep], self.params)
+            out[key] = [round(float(v), 4) for v in latest]
+        return out
+
+    def use_daily(self, fitted):
+        """Score against refit_daily's profiles. A sensor left out, or None, keeps the stored one."""
+        self.daily_profiles = dict(fitted or {})
 
     def base_threshold(self, key, rule):
         """One sensor's threshold for one test, before rain moves it."""
@@ -174,8 +227,9 @@ class WaterStriderDetector:
             if values.dropna().empty:
                 continue
             spread, floor = float(entry["spread"]), float(entry["floor"])
+            profile = self.daily_profiles.get(key, entry["profile"])
             stats = ws_model.statistics(
-                values, entry["profile"], spread, floor, self.params, entry.get("rho", 0.0)
+                values, profile, spread, floor, self.params, entry.get("rho", 0.0)
             )
             by_site.setdefault(site, []).append((key, variable, values, stats))
 

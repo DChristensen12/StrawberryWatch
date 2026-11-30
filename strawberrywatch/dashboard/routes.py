@@ -1708,16 +1708,24 @@ def model_updates_page():
     rows = []
     for m in ctx().models:
         update = model_updates.current(store, m.name)
+        found = model_updates.source_of(store, m.name)
+        if found is None:
+            commit = "Not looked up yet"
+        elif found["commit"] is None:
+            commit = f"Not on {model_updates.BRANCH}"
+        else:
+            commit = f"{found['commit'][:7]}, {view.moment(found['at'], ref)}"
         rows.append(
             {
                 "name": m.name,
                 "title": m.title,
                 "files": (
-                    f"From GitHub, {view.moment(update['at'], ref)} ({update['commit'][:7]})"
+                    f"Updated from GitHub {view.moment(update['at'], ref)}"
                     + (f", by {update['by']}" if update.get("by") else "")
                 )
                 if update
                 else "Installed with StrawberryWatch",
+                "commit": commit,
                 "updated": update is not None,
             }
         )

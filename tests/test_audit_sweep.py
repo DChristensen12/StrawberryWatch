@@ -80,21 +80,13 @@ def test_both_rules_vary_with_signal_and_with_their_threshold():
     differs([e["n_over_threshold"]], [f["n_over_threshold"]], "_rule2 vs k")
 
 
-def test_rain_adjust_level_k_is_a_documented_no_op():
-    """This one is constant, a pass-through hook left unwired. Wiring it up trips this test."""
-    # Inheriting Rule 1's multiplier would be convenient but isn't justified
-    g = _grid(50)
-    dry = pd.Series(np.zeros(len(g)), index=g)
+def test_rain_raises_the_level_rules_line_like_the_forecast_rules():
+    dry = np.ones(50)
     wet = dry.copy()
-    wet.iloc[10:30] = 5.0
-    assert np.array_equal(
-        ad._rain_adjust_level_k(3.0, g, dry), ad._rain_adjust_level_k(3.0, g, wet)
-    ), "_rain_adjust_level_k is no longer the documented no-op"
-    differs(
-        ad._rain_adjust_level_k(3.0, g, dry),
-        ad._rain_adjust_level_k(9.0, g, dry),
-        "_rain_adjust_level_k vs k",
-    )
+    wet[10:30] = 2.0
+    assert np.array_equal(ad._rain_adjust_level_k(3.0, dry), np.full(50, 3.0))
+    assert np.array_equal(ad._rain_adjust_level_k(3.0, wet), 3.0 * wet)
+    differs(ad._rain_adjust_level_k(3.0, dry), ad._rain_adjust_level_k(9.0, dry), "k")
 
 
 # Masks that do not mask

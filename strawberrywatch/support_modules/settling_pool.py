@@ -76,6 +76,9 @@ def flag_one(values, timestamps, site, variable, inventory, other=None):
     # QARTOD's split: fail outside what the probe can report, suspect outside
     # what this site has produced. Both of a site's own ranges are the second kind
     span = inventory.span(site, variable)
+    if span and variable == "conductivity" and inventory.out_of_water_conductivity is not None:
+        # a probe in air reads near zero, which is inside its span but isn't water
+        span = (max(span[0], inventory.out_of_water_conductivity), span[1])
     usual = entry.threshold(variable, "suspect_range") or entry.threshold(variable, "fail_range")
     # Only a probe with a span has a floor. Balance Hydrologics stage has neither
     floor = inventory.out_of_water_depth if variable == OUT_OF_WATER_VARIABLE and span else None

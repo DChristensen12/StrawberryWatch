@@ -1,5 +1,6 @@
 {
  "alarms_are": "runs over the line, closer than decluster_steps counted as one",
+ "daily_profile": true,
  "data_sha256": "d9fc55d332ee635350d3d02db4549af8ef451e4a609088c444ebc16e0322778d",
  "events_left_out": [
   [
@@ -36,6 +37,7 @@
   ]
  ],
  "fit_months": "even months",
+ "format_version": 2,
  "held_out": {
   "any_test": {
    "alarms": 9,

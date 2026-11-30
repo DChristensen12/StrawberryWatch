@@ -140,6 +140,14 @@ SAMPLES = (
     ),
 )
 
+# A made-up flagged reading and the mean before it, for the email's numbers sentence
+NUMBERS = {
+    "conductivity": (452, 311),
+    "temperature": (18.4, 14.2),
+    "dissolved_oxygen": (6.1, 9.4),
+    "depth": (212, 96),
+}
+
 # Which samples get the weather note, since it can turn up on any of them
 NO_WEATHER = ("Spike",)
 
@@ -178,7 +186,10 @@ def items(ref):
             {
                 "name": name,
                 "proposed": rule in view.PROPOSED_RULES,
-                "view": view.item_view(None, item, ref, direction),
+                "view": {
+                    **view.item_view(None, item, ref, direction),
+                    "numbers": view.numbers_said(variable, *NUMBERS.get(variable, (None, None))),
+                },
             }
         )
     return out

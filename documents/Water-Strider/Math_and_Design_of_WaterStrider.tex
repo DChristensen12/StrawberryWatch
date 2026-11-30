@@ -535,10 +535,14 @@ WaterStrider reads one JSON file, the calibration, which the existing file
 check verifies by hash, and it imports no deep learning library. A check is
 medians and running sums over short windows for each sensor, which takes
 milliseconds and a few megabytes. Live checks read two days of readings, which
-is not enough to rebuild a 14 day profile, so the served detector uses the
-latest profile stored in the calibration as a fixed shape and computes the
-level from the live readings. Table~\ref{tab:contract} gives its answers to the
-rest of the contract.
+is not enough to rebuild a 14 day profile. At the first check after Pacific
+midnight, the served detector therefore reads the 14 days before midnight from
+the stored readings, rebuilds each sensor's profile the way the calibration
+did, and keeps it for the rest of the day. A sensor seen on fewer than three of
+those days keeps the latest profile stored in the calibration, as does a
+replay, which has no readings before its window. The level is computed from
+the live readings. Table~\ref{tab:contract} gives its answers to the rest of
+the contract.
 
 \begin{table}[t]
   \centering
@@ -760,12 +764,27 @@ split puts about twice as many gated steps in the fitted months as in the
 held-out ones. The split is still a reasonable one, but it was not chosen for
 the reason the calibration script states.
 
-The served detector uses a fixed daily profile from the end of the calibration
-span. The plan rebuilt a sensor's profile and thresholds after a replacement,
-using the install dates in the inventory. The calibration drops readings from
-before a probe's install date, but nothing rebuilds the profile while the
-detector runs, so the profile may drift from the creek's rhythm as the
-seasons change, until the calibration is rerun.
+Until November 2026 the served detector used the fixed daily profile from the
+end of the calibration span, while the thresholds had been fitted on residuals
+from profiles rebuilt each day. As the seasons changed, the profile drifted
+from the creek's rhythm, and the residuals carried what was left of it into
+CUSUM and EWMA. We replayed the checks from 26 August to 29 November 2026 at the
+calibrated stop. The fixed profile raised 453 alerts, about 33 a week, among
+them 210 EWMA drift alerts on conductivity at botanical\_garden and 107 CUSUM
+alerts on conductivity at south\_fork\_2. With the profile rebuilt each
+midnight, as in the calibration, the same replay raised 132, about 10 a week,
+and those two fell to 6 and 0. Most of the rest were on water temperature at
+south\_fork\_0 during storms and at south\_fork\_2 after its probe appears to
+have left the water around 18 November, and on conductivity at kingman\_hall,
+whose probe often sits at the water's surface. From June 2025 to November 2026,
+the fixed profile raised 2,626 alerts and the rebuilt one 765. The
+rebuilt profile raised more only in January 2026, 169 against 108, nearly all
+CUSUM alerts on conductivity at south\_fork\_2 while its level climbed back
+after the December storms. A profile taken over a steady climb holds part of
+the climb, and the alerts stopped once two flat weeks had replaced it. The plan also rebuilt a
+sensor's thresholds after a replacement, using the install dates in the
+inventory. The calibration drops readings from before a probe's install date,
+but nothing refits the thresholds while the detector runs.
 
 The expected false flags in Table~\ref{tab:stops} come from the plan's count of
 17 sensors, while the shipped calibration judges 30. Across the network, the
@@ -773,7 +792,8 @@ calibrated stop therefore allows about two false flags a week rather than one,
 and WaterStrider measured about 1.2.
 
 Finally, every number in this document describes the calibration made on 14
-October 2026 and the evaluation run on 25 October 2026. The tails and
+October 2026 and the evaluation run on 25 October 2026, apart from the replay
+of the daily profile, run on 29 November 2026. The tails and
 thresholds are fitted quantities, and they will move when the calibration is
 rerun.
 

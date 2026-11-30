@@ -18,8 +18,9 @@ import pickle
 from pathlib import Path
 
 SIDECAR_SUFFIX = "_serving.json"
-# The newest sidecar layout this code reads. A sidecar without one is 1
-FORMAT_VERSION = 1
+# The newest sidecar layout this code reads. A sidecar without one is 1, and 2
+# adds daily_refit and level_line_in_rain
+FORMAT_VERSION = 2
 
 # Everything detect_anomalies looks up per site. Kept in one place because the
 # sidecar and the pickle both have to carry all of it or neither is usable.
@@ -50,6 +51,8 @@ class Checkpoint:
         architecture=None,
         source=None,
         rain_model=None,
+        daily_refit=None,
+        level_line_in_rain=False,
     ):
         self.weights_path = Path(weights_path)
         self.feature_cols = list(feature_cols)
@@ -61,6 +64,10 @@ class Checkpoint:
         self.source = source
         # The Open-Meteo model its rain_mm came from in training. None is the default one
         self.rain_model = rain_model
+        # {"days", "min_readings"} when Rule 2's usual level is refitted each midnight
+        self.daily_refit = daily_refit
+        # Whether rain raises Rule 2's line the way it raises Rule 1's
+        self.level_line_in_rain = bool(level_line_in_rain)
 
     @property
     def sites(self):
@@ -77,6 +84,7 @@ class Checkpoint:
             "feature_cols": self.feature_cols,
             "location_to_idx": self.location_to_idx,
             **self.calibration,
+            "level_line_in_rain": self.level_line_in_rain,
         }
 
     def as_dict(self):
@@ -95,6 +103,8 @@ class Checkpoint:
             "scales": self.scales,
             "architecture": architecture,
             **self.calibration,
+            **({"daily_refit": self.daily_refit} if self.daily_refit else {}),
+            **({"level_line_in_rain": True} if self.level_line_in_rain else {}),
         }
 
 
@@ -157,6 +167,8 @@ def _from_blob(blob, weights, source, scaler=None):
         architecture=architecture,
         source=source,
         rain_model=rain_model,
+        daily_refit=blob.get("daily_refit"),
+        level_line_in_rain=blob.get("level_line_in_rain", False),
     )
 
 

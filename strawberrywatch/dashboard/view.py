@@ -577,6 +577,59 @@ def extras_said(item):
     return out
 
 
+# Decimal places a reading is written with in emails
+DECIMALS = {
+    "conductivity": 0,
+    "floating_conductivity": 0,
+    "temperature": 1,
+    "depth": 0,
+    "dissolved_oxygen": 2,
+    "battery": 2,
+}
+MEAN_HOURS = 48
+
+
+def amount(variable, value):
+    """412 µS/cm"""
+    places = DECIMALS.get(variable, 2)
+    unit = UNITS.get(variable)
+    return f"{value:.{places}f} {unit}" if unit else f"{value:.{places}f}"
+
+
+def numbers_said(variable, reading, mean):
+    """The flagged reading next to the mean before it, or None without both."""
+    if reading is None or mean is None:
+        return None
+    return (
+        f"The reading was {amount(variable, reading)} and the {MEAN_HOURS}-h mean "
+        f"was {amount(variable, mean)}."
+    )
+
+
+def reading_numbers(store, item):
+    """
+    numbers_said for one alert: the first reading over the alert line, and the
+    mean of the readings in the 48 hours before it.
+    """
+    variable = item["variable"]
+    live = sources.is_live(item["check_source"]) if item.get("check_source") else None
+    rows = store.readings(
+        item["site"],
+        since=item["first_over"] - MEAN_HOURS * H,
+        until=item["last_over"],
+        live=live,
+    )
+    before = [
+        r[variable] for r in rows if r["time"] < item["first_over"] and r.get(variable) is not None
+    ]
+    during = [
+        r[variable] for r in rows if r["time"] >= item["first_over"] and r.get(variable) is not None
+    ]
+    if not before or not during:
+        return None
+    return numbers_said(variable, during[0], float(np.mean(before)))
+
+
 def item_view(store, item, ref, direction=None):
     """Everything the pages say about one alert. Without a store, direction is taken as given."""
     if store is None:

@@ -230,8 +230,8 @@ def test_one_check_in_its_own_process_records_each_models_cost(store, monkeypatc
         link = f"<{ws.website_address()}/unsubscribe/{tokens[to]}>"
         assert email["headers"] == {"List-Unsubscribe": link}
         assert tokens[to] in email["html"] and tokens[to] in email["text"]
-        assert "cid:emblem" in email["html"] and "cid:sponsors" in email["html"]
-        assert {a["content_id"] for a in email["attachments"]} == {"emblem", "sponsors"}
+        assert all(f"cid:{n}" in email["html"] for n in ("emblem", "logo", "sponsors"))
+        assert {a["content_id"] for a in email["attachments"]} == {"emblem", "logo", "sponsors"}
     assert store.emails()[0]["ok"] == 1
     durations = store.last_check()["durations"]
     assert "dusk_crayfish" in durations and durations["memory_mb"]["dusk_crayfish"] >= 0

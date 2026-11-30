@@ -302,6 +302,8 @@ class Inventory:
         self.sensor_span = self._read_spans(raw.get("sensor_span") or {}, path)
         depth = raw.get("out_of_water_depth")
         self.out_of_water_depth = None if depth is None else float(depth)
+        cond = raw.get("out_of_water_conductivity")
+        self.out_of_water_conductivity = None if cond is None else float(cond)
         self.sites = {}
 
         if not self.sensor_variables:

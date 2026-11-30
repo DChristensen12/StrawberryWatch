@@ -107,7 +107,7 @@ def test_a_recalibration_on_main_is_checked_test_run_and_used(tmp_path, models):
     # A check loads it from there, held to GitHub's fingerprints, not the installed ones
     assert runner.load_detector("water_strider", folder) is not None
     assert mu.history(store)[-1][1] == (
-        f"Water Strider updated from GitHub ({github.latest()[:7]}) by ana."
+        f"Water Strider updated to the files from GitHub commit {github.latest()[:7]} by ana."
     )
     # Pressed again, there's no newer version
     again = mu.update_all(store, models, base, github)
@@ -153,6 +153,73 @@ def test_installing_newer_files_wins_over_an_older_update(tmp_path, models, monk
     reinstalled = {**mu.installed_hashes(), CALIBRATION: "0" * 64}
     monkeypatch.setattr(mu, "installed_hashes", lambda: reinstalled)
     assert mu.model_folder(store, "water_strider", base) == base / "water_strider"
+
+
+def test_files_that_dont_match_the_installed_list_are_replaced(tmp_path, models):
+    store, base = _store(tmp_path, models), _base(tmp_path)
+    (base / "water_strider" / CALIBRATION).write_text("{}")
+    github = _github(tmp_path / "gh")
+    result = mu.update_all(store, models, base, github)
+    assert result["headline"] == "Updated Water Strider. The other models were already up to date."
+    folder = mu.model_folder(store, "water_strider", base)
+    assert folder == base / mu.UPDATES / github.latest() / "water_strider"
+    assert mu.on_disk(store, "water_strider", base) == mu.running_hashes(store, "water_strider")
+
+
+class History(mu.FolderGitHub):
+    """A main branch with older commits behind the newest one."""
+
+    def __init__(self, folder, older):
+        super().__init__(folder)
+        self.older = older
+
+    def file_commits(self, path, ref):
+        return super().file_commits(path, ref) + [
+            (commit, at) for commit, at, files in self.older if path in files
+        ]
+
+    def read(self, commit, path):
+        for older, _, files in self.older:
+            if commit == older:
+                return files[path]
+        return super().read(commit, path)
+
+
+def test_each_model_shows_the_last_commit_that_changed_its_files(tmp_path, models):
+    store, base = _store(tmp_path, models), _base(tmp_path)
+    path = f"{mu.FILES_IN_REPO}/water_strider/{CALIBRATION}"
+    installed = (base / "water_strider" / CALIBRATION).read_bytes()
+    # Main recalibrated Water Strider after commit a, which has the installed file
+    folder = _github(tmp_path / "gh", _recalibrated).folder
+    github = History(folder, [("a" * 40, 2000.0, {path: installed})])
+    mu.update_all(store, models, base, github)
+    newest = github.latest()
+    assert mu.source_of(store, "water_strider")["commit"] == newest
+    assert mu.source_of(store, "dusk_crayfish")["commit"] == newest
+    # Undone, it's back on the installed file, last changed in a
+    mu.undo(store, "water_strider")
+    assert mu.source_of(store, "water_strider") is None
+    hashes = mu.running_hashes(store, "water_strider")
+    assert mu.source_commit(github, "water_strider", hashes, newest) == ("a" * 40, 2000.0)
+
+
+def test_a_newer_commit_that_doesnt_touch_the_files_doesnt_change_their_commit(tmp_path, models):
+    store, base = _store(tmp_path, models), _base(tmp_path)
+    github = _github(tmp_path / "gh")
+    mu.update_all(store, models, base, github)
+    before = {m.name: mu.source_of(store, m.name) for m in models}
+    assert all(s["commit"] == github.latest() for s in before.values())
+
+    class Later(mu.FolderGitHub):
+        def latest(self):
+            return "c" * 40
+
+        def file_commits(self, path, ref):
+            return []
+
+    again = mu.update_all(store, models, base, Later(tmp_path / "gh"))
+    assert again["headline"] == "All models are already up to date." and again["lines"] == []
+    assert {m.name: mu.source_of(store, m.name) for m in models} == before
 
 
 def test_github_out_of_reach_changes_nothing(tmp_path, models):
@@ -201,6 +268,44 @@ def test_github_reads_every_file_at_one_commit(monkeypatch):
     # A commit, not a branch name. It can't change halfway through an update
     with pytest.raises(mu.UpdateError):
         github.read("main", "checkpoints/x.pt")
+
+
+def test_github_lists_the_commits_that_changed_a_file(monkeypatch):
+    urls = []
+
+    class Answer:
+        def read(self, _limit):
+            return json.dumps(
+                [{"sha": "d" * 40, "commit": {"committer": {"date": "2026-11-24T02:16:42Z"}}}]
+            ).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    def fake(request, timeout):
+        urls.append(request.full_url)
+        return Answer()
+
+    monkeypatch.setattr(mu, "_open", fake)
+    commits = mu.GitHub("owner/repo").file_commits("checkpoints/x/x.pt", "a" * 40)
+    assert commits == [("d" * 40, 1795486602.0)]
+    assert urls == [
+        "https://api.github.com/repos/owner/repo/commits?path=checkpoints%2Fx%2Fx.pt"
+        f"&sha={'a' * 40}&per_page=100"
+    ]
+
+
+def test_githubs_hourly_limit_says_when_to_try_again(monkeypatch):
+    def limited(request, timeout):
+        headers = {"X-RateLimit-Remaining": "0"}
+        raise urllib.error.HTTPError(request.full_url, 403, "rate limit", headers, None)
+
+    monkeypatch.setattr(mu, "_open", limited)
+    with pytest.raises(mu.UpdateError, match="Try again in an hour"):
+        mu.GitHub("owner/repo").file_commits("checkpoints/x/x.pt", "a" * 40)
 
 
 @pytest.mark.parametrize("url", ["file:///etc/hostname", "http://example.invalid/x.pt"])
@@ -268,13 +373,16 @@ def test_the_button_updates_every_model_and_says_how_it_went(tmp_path, models):
     assert text.count("Installed with StrawberryWatch") == len(models)
     done = _post(client, "/settings/models/update", {}, page).data.decode()
     assert "Updated Water Strider. The other models were already up to date." in done
-    assert "From GitHub" in done and "Undo last update" in done
+    assert "Updated from GitHub" in done and "Undo last update" in done
+    commit = mu.source_of(store, "water_strider")["commit"]
+    assert f'<td class="num">{commit[:7]}, ' in done and "Not looked up yet" not in done
+    assert f"Compared with the newest commit on main, {commit[:7]}." in done
     again = _post(client, "/settings/models/update", {}, done.encode()).data.decode()
     assert "All models are already up to date." in again
     back = _post(client, "/settings/models/undo", {"model": "water_strider"}, again.encode())
     assert "Water Strider is back on its previous files, from the next check." in back.data.decode()
     history = _get(client, "/history?show=changes").data.decode()
-    assert "Water Strider updated from GitHub" in history
+    assert "Water Strider updated to the files from GitHub commit" in history
     assert "Water Strider went back to its previous files by ana." in history
 
 
@@ -294,3 +402,13 @@ def test_the_local_app_has_no_model_updates(tmp_path, models):
     client.get("/login?token=t")
     assert client.get("/settings/models").status_code == 404
     assert "Model updates" not in client.get("/settings").data.decode()
+
+
+def test_the_website_bar_has_the_strawberrywatch_logo(tmp_path, models):
+    store = _store(tmp_path, models)
+    website = _get(_client(store, models, None), "/settings").data.decode()
+    assert "/static/strawberrywatch-logo.png" in website and "scmg-logo.png" not in website
+    app = create_app(store=store, models=models, watcher=NoWatcher(), login=security.Login("t"))
+    client = app.test_client()
+    client.get("/login?token=t")
+    assert "/static/scmg-logo.png" in client.get("/settings").data.decode()

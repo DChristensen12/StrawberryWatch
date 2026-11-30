@@ -91,6 +91,7 @@ class DuskCrayfishDetector:
         self.rain_params = rain_params
         self.imputation_limit_hours = imputation_limit_hours
         self.grid = grid
+        self.level_baseline = None
         self._normalization = checkpoint.normalization()
         if checkpoint.rain_model and checkpoint.rain_model not in RAIN_MODELS:
             raise CheckpointError(
@@ -193,6 +194,54 @@ class DuskCrayfishDetector:
         if rule == "forecast_residual":
             return float(self.checkpoint.calibration.get("node_thresholds", {}).get(site, np.nan))
         return float((self.operating_point or {}).get("level_shift_k", LEVEL_SHIFT_K))
+
+    @property
+    def refits_daily(self):
+        return bool(self.checkpoint.daily_refit)
+
+    @property
+    def refit_days(self):
+        return int((self.checkpoint.daily_refit or {}).get("days", 14))
+
+    def refit_daily(self, tables, end):
+        """
+        Rule 2's usual level for each site, {site: [median, iqr]} in uS/cm, from the
+        conductivity of the checkpoint's daily_refit days before end. A site needs
+        its min_readings.
+        """
+        settings = self.checkpoint.daily_refit
+        out = {}
+        for site in self.sites:
+            frame = tables.get(site)
+            if frame is None or "Meter_Hydros21_Cond" not in frame:
+                continue
+            values = pd.to_numeric(frame["Meter_Hydros21_Cond"], errors="coerce")
+            values = values[values.index >= end - pd.Timedelta(days=settings["days"])].dropna()
+            if len(values) < settings["min_readings"]:
+                continue
+            q25, median, q75 = np.percentile(values.to_numpy(dtype=float), [25, 50, 75])
+            out[site] = [float(median), float(q75 - q25)]
+        return out
+
+    def use_daily(self, fitted):
+        """
+        Judge Rule 2 against refit_daily's levels. A site left out keeps its
+        calibrated level, and no spread goes under the calibrated one. None puts
+        every site back.
+        """
+        self.level_baseline = fitted or None
+
+    def _metadata(self):
+        metadata = self.checkpoint.detection_metadata()
+        if not self.level_baseline:
+            return metadata
+        mean, scale = self._normalization["conductivity"]
+        median, iqr = dict(metadata["cond_median"]), dict(metadata["cond_iqr"])
+        for site, (level, spread) in self.level_baseline.items():
+            if site in median and site in iqr:
+                median[site] = (level - mean) / scale
+                iqr[site] = max(spread / scale, iqr[site])
+        return {**metadata, "cond_median": median, "cond_iqr": iqr}
 
     def _judge(self, tables, weather):
         """Stack the tables, merge weather and run score(). (frame, result), or None if there's nothing to judge."""
@@ -394,7 +443,7 @@ class DuskCrayfishDetector:
             stamps,
             node_mask,
             edge_index,
-            self.checkpoint.detection_metadata(),
+            self._metadata(),
             df_original=raw,
             locations=self.sites,
             device=self.device,

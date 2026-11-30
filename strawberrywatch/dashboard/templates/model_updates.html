@@ -15,7 +15,7 @@
   {% elif state.headline %}
     <p class="lead">{{ state.headline }}</p>
     {% for line in state.lines %}<p>{{ line }}</p>{% endfor %}
-    <p class="small muted">Last run {{ finished }}{% if state.by %} by {{ state.by }}{% endif %}{% if state.commit %}, from GitHub commit {{ state.commit[:7] }}{% endif %}.</p>
+    <p class="small muted">Last run {{ finished }}{% if state.by %} by {{ state.by }}{% endif %}.{% if state.commit %} Compared with the newest commit on {{ branch }}, {{ state.commit[:7] }}.{% endif %}</p>
   {% else %}
     <p class="lead">No update has been run yet.</p>
   {% endif %}
@@ -32,13 +32,14 @@
   <table class="sw-table">
     <caption class="visually-hidden">Model files in use</caption>
     <thead>
-      <tr><th scope="col">Model</th><th scope="col">Files</th>{% if can_edit %}<th scope="col"><span class="visually-hidden">Undo</span></th>{% endif %}</tr>
+      <tr><th scope="col">Model</th><th scope="col">Files</th><th scope="col">GitHub commit</th>{% if can_edit %}<th scope="col"><span class="visually-hidden">Undo</span></th>{% endif %}</tr>
     </thead>
     <tbody>
       {% for r in rows %}
         <tr>
           <th scope="row">{{ r.title }}</th>
           <td>{{ r.files }}</td>
+          <td class="num">{{ r.commit }}</td>
           {% if can_edit %}
             <td class="num">
               {% if r.updated and not running %}
@@ -55,5 +56,5 @@
     </tbody>
   </table>
 </div>
-<p class="small muted">New files are used from the next check, within 15 minutes.</p>
+<p class="small muted">GitHub commit is the last commit on {{ branch }} that changed the model's files. Updating looks it up. New files are used from the next check, within 15 minutes.</p>
 {% endblock %}

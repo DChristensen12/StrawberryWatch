@@ -75,6 +75,11 @@ sensor_span:
 # suspect for those steps, and a sensor alert goes out.
 out_of_water_depth: -25
 
+# Conductivity under this, in uS/cm, isn't creek water. A Hydros 21 in air reads
+# near zero, and storms here have taken the creek no lower than about 60. Under
+# it a conductivity reading fails, no model reads it, and a sensor alert goes out.
+out_of_water_conductivity: 10
+
 # Fraction of coincident readings that must match exactly before two sites
 # are called one duplicated feed. From ingest/quality_control.py.
 duplicate_match_fraction: 0.25

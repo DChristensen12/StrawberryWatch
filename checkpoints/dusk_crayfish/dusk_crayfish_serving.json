@@ -20,6 +20,10 @@
     "south_fork_1": 1.402383804321289,
     "south_fork_2": 1.4329416751861572
   },
+  "daily_refit": {
+    "days": 14,
+    "min_readings": 192
+  },
   "error_iqr": {
     "north_fork_0": 0.015711098909378052,
     "oxford": 0.009592592716217041,
@@ -44,7 +48,8 @@
     "dayofyear_sin",
     "dayofyear_cos"
   ],
-  "format_version": 1,
+  "format_version": 2,
+  "level_line_in_rain": true,
   "location_to_idx": {
     "north_fork_0": 0,
     "oxford": 3,

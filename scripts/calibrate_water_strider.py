@@ -271,6 +271,9 @@ def main(argv=None):
         }
     calibration = {
         "model": "water_strider",
+        "format_version": 2,
+        # served with each profile refitted at midnight, as these lines were fitted
+        "daily_profile": True,
         "q_total": args.q_total,
         "q_per_test": q_test,
         "params": params,
