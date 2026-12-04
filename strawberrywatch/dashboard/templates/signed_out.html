@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Signed out' if signed_out else 'Sign in with the link from the terminal' }}{% endblock %}
+{% block width %} narrow{% endblock %}
+{% block content %}
+{% if signed_out %}
+  <h1>Signed out</h1>
+  <p>To sign in again, restart StrawberryWatch and open the new link it prints in the terminal.</p>
+{% elif used %}
+  <h1>Sign in with the link from the terminal</h1>
+  <p>This link has already been used. Each link works once.</p>
+  <p>If you signed in with it in this browser, <a href="/">go to Overview</a>. Otherwise, restart StrawberryWatch to get a new link.</p>
+{% else %}
+  <h1>Sign in with the link from the terminal</h1>
+  <p>When StrawberryWatch starts, it prints a sign-in link in the terminal. Open that link to sign in.</p>
+{% endif %}
+{% endblock %}

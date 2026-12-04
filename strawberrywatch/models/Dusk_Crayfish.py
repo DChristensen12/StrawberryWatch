@@ -1,49 +1,52 @@
+"""Spatial GCN plus temporal LSTM backbone, aware of missing nodes."""
+
 import torch
 import torch.nn as nn
-from torch_geometric.nn import GCNConv, GATConv
-from torch_geometric.data import Data, Batch
+from torch_geometric.nn import GATConv, GCNConv
 
-from strawberrywatch.config import Config
+from strawberrywatch.models import model_calls
+
+# What settings.yaml said when the shipped weights were trained. A checkpoint
+# that records its own architecture beats these, and an explicit argument beats
+# both. They live here so someone loading a checkpoint from another repo can
+# rebuild the model without a copy of our config.
+ARCHITECTURE_DEFAULTS = {
+    "hidden_dim": 16,
+    "gnn_type": "GCN",
+    "gnn_layers": 1,
+    "temporal_layers": 1,
+    "dropout": 0.1,
+    "node_embed_dim": 8,
+}
+
+ARCHITECTURE_KEYS = tuple(ARCHITECTURE_DEFAULTS)
 
 
-# Spatial GCN plus temporal LSTM backbone. The version this replaced treated an
-# offline sensor as if it were reading the average value. Two changes fix that:
-#
-#   1. Feature propagation fills a missing node's features by diffusing its
-#      neighbors' real values across the graph before the GCN sees them, instead
-#      of leaving it zero-filled. An offline site between two reporting sites
-#      ends up with an estimate that sits between them, which on a creek is
-#      physically sensible. Based on Rossi et al 2022, "On the Unreasonable
-#      Effectiveness of Feature Propagation in Learning on Graphs with Missing
-#      Node Features": propagate by multiplying by the normalized adjacency,
-#      then reset the known nodes back to their real values, repeat. The steady
-#      state does not depend on what the unknown nodes were initialized to, so
-#      zero init is fine.
-#
-#   2. Masked mean pool averages only the nodes that actually have data at each
-#      timestep instead of dividing by the full node count. A three-present
-#      timestep pools over three real nodes, not three real plus one
-#      misleading zero. Standard masked-mean trick: sum the kept rows,
-#      divide by the count of kept rows.
-#
-# Both changes are opt-in through a node_mask argument. If no mask is passed the
-# model falls back to plain all-nodes-present behavior, which is what keeps it a
-# drop-in for the older interface and lets it train through the existing
-# pipeline without changes.
+def _from_settings_yaml(name):
+    # Imported in here, not at the top, because importing Config pulls in torch
+    # and reads settings.yaml. Serving passes every value explicitly and should
+    # not pay for that or care what our yaml currently says.
+    from strawberrywatch.config import Config
+
+    return getattr(Config, name.upper())
+
+
+def _pick(value, name):
+    if value is not None:
+        return value
+    # node_embed_dim was a constructor default and didn't make it into
+    # settings.yaml. We take the recorded one.
+    if name == "node_embed_dim":
+        return ARCHITECTURE_DEFAULTS[name]
+    return _from_settings_yaml(name)
 
 
 def build_symmetric_norm_adjacency(edge_index, num_nodes, device):
     """
-    Build the symmetric normalized adjacency D^-1/2 (A + I) D^-1/2 for the graph.
-
-    Feature propagation needs an undirected, self-looped, normalized adjacency to
-    diffuse over. The creek graph is stored as directed flow edges, so we
-    symmetrize here (water carries a signal downstream, but for filling in a
-    missing reading we want information to flow both ways between neighbors).
-    Self loops keep a node's own value in the mix during diffusion.
-
-    Returns a dense (num_nodes, num_nodes) tensor. Fine at this graph's size,
-    do not use this path for a large graph.
+    D^-1/2 (A + I) D^-1/2, for feature propagation to diffuse over. The flow
+    edges are directed, but filling in a missing reading should draw on
+    neighbours both ways. We symmetrize it and add self loops, which lets a
+    node keep its own value. Dense, fine at this size but not for a big graph.
     """
     adj = torch.zeros(num_nodes, num_nodes, device=device)
     src, dst = edge_index[0], edge_index[1]
@@ -62,43 +65,42 @@ def build_symmetric_norm_adjacency(edge_index, num_nodes, device):
 
 def propagate_missing_features(x, node_mask, norm_adj, num_iters=40):
     """
-    Fill missing node features by diffusing the known ones across the graph.
+    Fills missing node features by diffusing the known ones across the graph.
+    An offline site between two reporting ones ends up between them, not at
+    the average.
 
-    x:         (batch, num_nodes, num_features) for a single timestep
-    node_mask: (batch, num_nodes) bool, True where the node has real data
-    norm_adj:  (num_nodes, num_nodes) symmetric normalized adjacency
-    num_iters: how many diffusion steps. The paper notes convergence is fast and
-               the result does not depend on the unknown init, so a few dozen
-               steps is plenty for a tiny graph.
-
-    Each step multiplies by norm_adj (the diffusion), then resets the known nodes
-    back to their real values so they anchor the solution. Missing nodes settle
-    to a smooth blend of their neighbors. Runs per feature channel automatically
-    since the matmul hits all channels at once.
+    x is (batch, nodes, features) for one timestep and node_mask is True where a
+    node has real data. Each step diffuses, then resets the known nodes so they
+    anchor the result. It converges fast whatever the start, and a few dozen
+    steps is plenty.
     """
     known = node_mask.unsqueeze(-1).float()  # (batch, num_nodes, 1)
     x_known = x * known  # zero out the missing rows to start
 
+    # Built once, outside the loop, since they don't depend on the iterate
+    free = 1.0 - known
+    anchored = x_known * known
+
+    # With all nodes known the reset overwrites the diffusion, and num_iters
+    # steps give exactly the tensor one step would. Skipping them gives the
+    # identical result, not an approximation.
+    if bool(known.all()):
+        return anchored
+
     out = x_known.clone()
     for _ in range(num_iters):
-        # Diffuse: (num_nodes, num_nodes) times (batch, num_nodes, feat) per batch
-        # einsum keeps the batch dimension clean
+        # einsum, not matmul. They differ in the last bits of float32, and forty
+        # iterations compound it.
         out = torch.einsum("ij,bjf->bif", norm_adj, out)
         # Reset the known nodes to their real values so they stay fixed
-        out = out * (1.0 - known) + x_known * known
+        out = out * free + anchored
     return out
 
 
 def masked_mean_pool(h, node_mask):
     """
-    Mean across nodes counting only the ones that have real data.
-
-    h:         (batch, num_nodes, hidden)
-    node_mask: (batch, num_nodes) bool, True where the node is real
-
-    Sum the kept node rows, divide by how many were kept. If somehow every node
-    at a timestep is missing, fall back to a plain mean so we never divide by
-    zero (that timestep should have been filtered upstream anyway).
+    Mean over nodes, counting only the real ones. A step with no real nodes
+    falls back to a plain mean, though it should have been filtered upstream.
     """
     mask = node_mask.unsqueeze(-1).float()  # (batch, num_nodes, 1)
     summed = (h * mask).sum(dim=1)  # (batch, hidden)
@@ -106,7 +108,7 @@ def masked_mean_pool(h, node_mask):
     safe = count.clamp(min=1.0)
     pooled = summed / safe
     # If a row had zero real nodes, fall back to the unmasked mean for that row
-    empty = (count.squeeze(-1) == 0)
+    empty = count.squeeze(-1) == 0
     if empty.any():
         pooled[empty] = h[empty].mean(dim=1)
     return pooled
@@ -118,18 +120,65 @@ class DuskCrayfish(nn.Module):
 
     forward returns (batch, num_nodes, num_features) predictions for the next
     timestep. The extra node_mask argument is optional. Pass it to turn on
-    feature propagation and masked pooling. Leave it out and every node is
-    treated as present, which is what lets training run unchanged.
+    feature propagation and masked pooling. Leave it out and all nodes are
+    treated as present. Training runs unchanged that way.
     """
 
-    def __init__(self, num_node_features, num_nodes, node_embed_dim=8):
+    INPUT_CONTRACT = model_calls.SEQUENCE_TENSOR
+
+    # What this model already does internally. The loader refuses to attach a
+    # module named here, see registry.check_collision. Rain: anomaly_detector
+    # applies a multiplier to Rule 1's threshold, and a rain modulator on top
+    # would raise the bar twice.
+    BUILTIN_SUPPORT = ("rain",)
+
+    @classmethod
+    def from_metadata(cls, metadata):
+        """
+        Rebuild from a trained metadata blob. Sizes come from the checkpoint's
+        feature and node lists, the architecture from its "architecture" dict,
+        and anything older checkpoints didn't record from ARCHITECTURE_DEFAULTS.
+        A wrong hidden_dim fails loudly, but a wrong dropout loads clean and
+        behaves differently without any warning.
+        """
+        architecture = metadata.get("architecture") or {}
+        return cls(
+            num_node_features=len(metadata["feature_cols"]),
+            num_nodes=len(metadata["location_to_idx"]),
+            **{k: architecture.get(k, ARCHITECTURE_DEFAULTS[k]) for k in ARCHITECTURE_KEYS},
+        )
+
+    def __init__(
+        self,
+        num_node_features,
+        num_nodes,
+        node_embed_dim=None,
+        hidden_dim=None,
+        gnn_type=None,
+        gnn_layers=None,
+        temporal_layers=None,
+        dropout=None,
+    ):
         super().__init__()
 
-        self.hidden_dim = Config.HIDDEN_DIM
-        self.gnn_type = Config.GNN_TYPE
-        gnn_layers = Config.GNN_LAYERS
-        temporal_layers = Config.TEMPORAL_LAYERS
-        dropout = Config.DROPOUT
+        # None means whatever settings.yaml says. Training wants that
+        node_embed_dim = _pick(node_embed_dim, "node_embed_dim")
+        hidden_dim = _pick(hidden_dim, "hidden_dim")
+        gnn_type = _pick(gnn_type, "gnn_type")
+        gnn_layers = _pick(gnn_layers, "gnn_layers")
+        temporal_layers = _pick(temporal_layers, "temporal_layers")
+        dropout = _pick(dropout, "dropout")
+
+        self.hidden_dim = hidden_dim
+        self.gnn_type = gnn_type
+        self.architecture = {
+            "hidden_dim": hidden_dim,
+            "gnn_type": gnn_type,
+            "gnn_layers": gnn_layers,
+            "temporal_layers": temporal_layers,
+            "dropout": dropout,
+            "node_embed_dim": node_embed_dim,
+        }
 
         # How many diffusion steps feature propagation runs. Small graph, cheap.
         self.fp_iters = 40
@@ -138,7 +187,7 @@ class DuskCrayfish(nn.Module):
         # from north_fork_0 instead of every node looking the same to it
         self.node_embedding = nn.Embedding(num_nodes, node_embed_dim)
 
-        # Spatial layers, same as the original
+        # Spatial layers
         self.gnn_layers = nn.ModuleList()
         if self.gnn_type == "GCN":
             self.gnn_layers.append(GCNConv(num_node_features, self.hidden_dim))
@@ -177,20 +226,19 @@ class DuskCrayfish(nn.Module):
         """
         batch_size, seq_len, num_nodes, num_features = x_sequence.shape
 
-        # Batched edge index for the per-timestep GCN, same trick as the original
-        data_list = [
-            Data(x=torch.zeros(num_nodes, num_features), edge_index=edge_index)
-            for _ in range(batch_size)
-        ]
-        batch_loader = Batch.from_data_list(data_list).to(x_sequence.device)
-        batch_edge_index = batch_loader.edge_index
+        # Batched edge index for the per-timestep GCN: the same columns once per
+        # graph, each copy shifted by its node offset
+        device = x_sequence.device
+        edges = edge_index.to(device)
+        offsets = (
+            torch.arange(batch_size, device=device).repeat_interleave(edges.size(1)) * num_nodes
+        )
+        batch_edge_index = edges.repeat(1, batch_size) + offsets
 
         # Dense normalized adjacency for feature propagation, built once per call
         norm_adj = None
         if node_mask is not None:
-            norm_adj = build_symmetric_norm_adjacency(
-                edge_index, num_nodes, x_sequence.device
-            )
+            norm_adj = build_symmetric_norm_adjacency(edge_index, num_nodes, x_sequence.device)
 
         node_states = []
         graph_states = []
@@ -200,9 +248,7 @@ class DuskCrayfish(nn.Module):
             if node_mask is not None:
                 mask_t = node_mask[:, t, :]  # (batch, num_nodes)
                 # Fill missing nodes by diffusing the real ones before the GCN
-                x_t = propagate_missing_features(
-                    x_t, mask_t, norm_adj, num_iters=self.fp_iters
-                )
+                x_t = propagate_missing_features(x_t, mask_t, norm_adj, num_iters=self.fp_iters)
 
             x_flat = x_t.reshape(-1, num_features)
             h = x_flat
@@ -213,9 +259,9 @@ class DuskCrayfish(nn.Module):
 
             h = h.reshape(batch_size, num_nodes, -1)
 
-            # graph level context. still masked so dead nodes do not drag the mean
-            # down, but this gets concatenated onto each node now instead of
-            # replacing it, which is what wiped out per node identity before.
+            # Graph-level context, masked to keep dead nodes from dragging the
+            # mean down. Added onto each node instead of replacing it, and nodes
+            # keep their identity
             if node_mask is not None:
                 h_graph = masked_mean_pool(h, node_mask[:, t, :])
             else:
@@ -224,7 +270,7 @@ class DuskCrayfish(nn.Module):
             node_states.append(h)
             graph_states.append(h_graph)
 
-        # last timestep the GCN actually saw -- propagated if node_mask filled
+        # last timestep the GCN actually saw, propagated if node_mask filled
         # it in, raw otherwise. This is what the output delta gets added to.
         last_x_t = x_t
 
@@ -233,17 +279,15 @@ class DuskCrayfish(nn.Module):
         graph_seq = graph_seq.unsqueeze(2).expand(-1, -1, num_nodes, -1)
 
         # one learned vector per site, same across batch and time. without this the
-        # LSTM has no way to know south_fork_2 normally runs hotter than the others.
+        # LSTM has no signal that south_fork_2 normally runs hotter than the others.
         node_ids = self.node_embedding.weight
         node_ids = node_ids.unsqueeze(0).unsqueeze(0).expand(batch_size, seq_len, -1, -1)
 
         lstm_input = torch.cat([node_seq, graph_seq, node_ids], dim=-1)
 
-        # fold nodes into the batch dim so the LSTM runs over time per node rather
-        # than over one pooled sequence for the whole graph
-        lstm_input = lstm_input.permute(0, 2, 1, 3).reshape(
-            batch_size * num_nodes, seq_len, -1
-        )
+        # fold nodes into the batch dim. The LSTM then runs over time per node,
+        # not over one pooled sequence for the graph
+        lstm_input = lstm_input.permute(0, 2, 1, 3).reshape(batch_size * num_nodes, seq_len, -1)
         lstm_out, _ = self.lstm(lstm_input)
         last_hidden = lstm_out[:, -1, :]
 
@@ -256,4 +300,3 @@ class DuskCrayfish(nn.Module):
         delta = delta.reshape(batch_size, num_nodes, -1)
         predictions = last_x_t + delta
         return predictions
-    

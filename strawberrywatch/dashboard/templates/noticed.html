@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ item.label | capitalize }} alert at {{ item.site_name }}{% endblock %}
+{% block content %}
+<a class="back-link" href="{{ back.href }}">{{ back.text }}</a>
+{{ sw.alert_header(item, chart) }}
+
+<div class="narrow">
+  <h2>Support module output</h2>
+  {% if said %}
+    <dl class="sw-summary">
+      {% for s in said %}
+        <div class="sw-summary__row"><dt>{{ s.module }}</dt><dd>{{ s.text }}</dd></div>
+      {% endfor %}
+    </dl>
+  {% else %}
+    <p>No support modules were on for {{ item.title }} at the time.</p>
+  {% endif %}
+
+  <h2>Notes</h2>
+  {% for n in notes %}
+    <div class="sw-note">
+      <p class="small muted">{{ n.when }}{% if n.author %} · {{ n.author }}{% endif %}</p>
+      <p class="sw-note-text">{{ n.text }}</p>
+      <form method="post" action="{{ url_for('main.delete_note', note_id=n.id, **({'from': 'unusual'} if request.args.get('from') == 'unusual' else {})) }}" data-sw-confirm="Delete this note? This can't be undone.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="sw-link-button">Delete<span class="visually-hidden"> the note from {{ n.when }}</span></button>
+      </form>
+    </div>
+  {% else %}
+    <p class="muted">No notes yet.</p>
+  {% endfor %}
+  <form method="post" novalidate>
+    {{ form.csrf_token }}
+    {{ sw.textarea(form.note, label='Add a note') }}
+    <div class="sw-buttons"><button type="submit" class="sw-button">Add note</button></div>
+  </form>
+  <p class="small"><a href="{{ url_for('main.notes') }}">View all notes</a></p>
+</div>
+{% endblock %}

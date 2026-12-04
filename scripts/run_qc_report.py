@@ -3,18 +3,16 @@ Runs the three quality_control checks across data/raw_data/ and prints a
 summary: duplicate site pairs and their date ranges, sentinel counts per
 site/column, and streak counts per site/column.
 """
-import os
-import sys
 
 import pandas as pd
 
 from strawberrywatch import paths
-from strawberrywatch.ingest.raw_data_loader import load_raw_long
 from strawberrywatch.ingest.quality_control import (
     inter_site_duplicate_check,
-    sentinel_check,
     repeated_streak_check,
+    sentinel_check,
 )
+from strawberrywatch.ingest.raw_data_loader import load_raw_long
 
 SENSOR_COLS = ["conductivity", "depth", "temperature"]
 
@@ -94,7 +92,10 @@ def report_streaks(df, max_streak=96):
                 n_runs = int(gaps.sum()) + 1
                 counts[col] = (n_rows, n_runs)
         if counts:
-            parts = ", ".join(f"{col}={n_rows} rows across {n_runs} runs" for col, (n_rows, n_runs) in counts.items())
+            parts = ", ".join(
+                f"{col}={n_rows} rows across {n_runs} runs"
+                for col, (n_rows, n_runs) in counts.items()
+            )
             print(f"  {site}: {parts}")
     print()
 

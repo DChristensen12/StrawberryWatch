@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Alerts{% endblock %}
+{% block content %}
+<h1>Alerts</h1>
+<h2>In the last 24 hours</h2>
+{% if not recent %}
+  {{ sw.no_alerts(url_for('main.history', show='unusual')) }}
+{% else %}
+  <p>Newest first. Red dots mark the readings that set off each alert.</p>
+  {% for item in recent %}
+    {{ sw.alert_card(item, url_for('main.noticed', noticed_id=item.id, **{'from': 'unusual'}), charts[item.id], "chart-" ~ item.id) }}
+  {% endfor %}
+{% endif %}
+<p class="small"><a href="{{ url_for('main.alert_examples') }}">Alert examples</a>: every way an alert can look, with made-up data.</p>
+{% endblock %}

@@ -1,0 +1,342 @@
+"""Synthetic creek generator with known ground truth, for measuring detection without labels."""
+# It makes no assertions. The labelled events in tests/events.yaml are the real evidence
+# Faults: stuck, stale, partial, drift, spike, decouple, slow_all
+# Windows come from preprocessing/node_windows.py and the graph from the model, like real ones
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from strawberrywatch.models.Cobble_Shoal import (
+    FLOW_EDGES,
+    GRID_FREQ,
+    GRID_MINUTES,
+    SITE_INVENTORY,
+    SITE_ORDER,
+    build_node_registry,
+)
+from strawberrywatch.preprocessing.node_windows import (
+    NodeScaler,
+    add_context_features,
+    regrid_to_nodes,
+)
+
+# Fault generator
+
+EPOCH = pd.Timestamp("2026-01-01 00:00:00", tz="UTC")
+
+# Steps of travel per flow edge, an hour at a 15 minute grid
+TRAVEL_STEPS = 4
+
+# Per site baseline near the real network's levels. Gives the scaler something
+# site-specific to find
+BASELINE = {
+    "north_fork_0": {
+        "conductivity": 600.0,
+        "depth_dev": 0.0,
+        "temperature": 15.0,
+        "do_pct": 90.0,
+        "float_cond": 600.0,
+    },
+    "footbridge": {
+        "conductivity": 370.0,
+        "depth_dev": 0.0,
+        "temperature": 14.0,
+        "do_pct": 88.0,
+        "float_cond": 370.0,
+    },
+    "south_fork_1": {
+        "conductivity": 820.0,
+        "depth_dev": 0.0,
+        "temperature": 16.0,
+        "do_pct": 85.0,
+        "float_cond": 820.0,
+    },
+    "south_fork_2": {
+        "conductivity": 780.0,
+        "depth_dev": 0.0,
+        "temperature": 16.5,
+        "do_pct": 86.0,
+        "float_cond": 780.0,
+    },
+    "oxford": {
+        "conductivity": 390.0,
+        "depth_dev": 0.0,
+        "temperature": 15.5,
+        "do_pct": 92.0,
+        "float_cond": 390.0,
+    },
+}
+
+DIURNAL_AMP = {
+    "conductivity": 12.0,
+    "depth_dev": 4.0,
+    "temperature": 2.5,
+    "do_pct": 3.0,
+    "float_cond": 12.0,
+}
+NOISE_SD = {
+    "conductivity": 1.5,
+    "depth_dev": 0.8,
+    "temperature": 0.15,
+    "do_pct": 0.5,
+    "float_cond": 1.8,
+}
+
+# Raw-unit fault sizes per variable, scaled by the sweep multipliers
+BASE_MAG = {
+    "conductivity": 120.0,
+    "depth_dev": 60.0,
+    "temperature": 8.0,
+    "do_pct": 15.0,
+    "float_cond": 120.0,
+}
+MULTS = (0.5, 1.0, 2.0)
+
+# Residual-noise fractions for the partial-freeze sweep, of the node's own normal
+# variance over the fault window
+PARTIAL_FRACS = (0.0, 0.05, 0.10, 0.20, 0.30, 0.50, 1.00)
+
+SHAPES = ("stuck", "stale", "partial", "drift", "spike", "decouple", "slow_all")
+
+# Fault window and the anchor step scored inside it. The scored window
+# [anchor - WIN, anchor) sits strictly inside [F_LO, F_HI)
+F_LO, F_HI, F_ANCHOR = 300, 360, 340
+
+
+def flow_weights(edges=FLOW_EDGES):
+    """Edge weights. A site fed by several upstreams splits evenly between them."""
+    inflow = {}
+    for _src, dst in edges:
+        inflow[dst] = inflow.get(dst, 0) + 1
+    return {(s, d): 1.0 / inflow[d] for s, d in edges}
+
+
+def downstream_paths(source, edges=FLOW_EDGES):
+    """Every site downstream of source, with the edge weights' product and the hop count."""
+    # Sites with no flow path are left out, and the isolation test relies on that
+    w = flow_weights(edges)
+    out, frontier = {}, [(source, 1.0, 0)]
+    while frontier:
+        node, att, hops = frontier.pop()
+        for src, dst in edges:
+            if src != node:
+                continue
+            a, h = att * w[(src, dst)], hops + 1
+            if dst not in out or a > out[dst][0]:
+                out[dst] = (a, h)
+            frontier.append((dst, a, h))
+    return out
+
+
+def unconnected_pairs(sites=SITE_ORDER, edges=FLOW_EDGES):
+    """Ordered pairs with no directed flow path, enumerated from the edges."""
+    pairs = []
+    for a in sites:
+        reach = downstream_paths(a, edges)
+        for b in sites:
+            if a != b and b not in reach:
+                pairs.append((a, b))
+    return pairs
+
+
+def _series(site, var, times, rng, spill, rain):
+    """Ground truth value for one (site, var) at arbitrary times."""
+    hours = (times - EPOCH).total_seconds().to_numpy() / 3600.0
+    base = BASELINE[site][var]
+    v = base + DIURNAL_AMP[var] * np.sin(2 * np.pi * hours / 24.0)
+    v = v + rng.normal(0.0, NOISE_SD[var], size=len(times))
+
+    steps = hours * 60.0 / GRID_MINUTES
+
+    if spill and var in ("conductivity", "float_cond"):
+        reach = downstream_paths(spill["site"])
+        if site == spill["site"]:
+            att, lag = 1.0, 0
+        elif site in reach:
+            att, lag = reach[site][0], reach[site][1] * TRAVEL_STEPS
+        else:
+            att, lag = 0.0, 0
+        if att > 0:
+            lo = spill["start"] + lag
+            hi = lo + spill["duration"]
+            v = v + np.where((steps >= lo) & (steps < hi), spill["magnitude"] * att, 0.0)
+
+    if rain and var in ("conductivity", "float_cond"):
+        lo, hi = rain["start"], rain["start"] + rain["duration"]
+        # No lag or attenuation, rain hits the creek all at once. The model has no weather
+        # channels and sees it as a network-wide event
+        v = v + np.where((steps >= lo) & (steps < hi), rain["magnitude"], 0.0)
+
+    return v
+
+
+def _obs_times(n_steps, cadence_min):
+    """Observation stamps for one site. Off-grid cadence lands between grid points."""
+    span = n_steps * GRID_MINUTES
+    k = int(span // cadence_min) + 1
+    return pd.DatetimeIndex([EPOCH + pd.Timedelta(minutes=cadence_min * i) for i in range(k)])
+
+
+def _drop(times, windows):
+    """Boolean keep-mask over observation times, dropping [start, end) in grid steps."""
+    keep = np.ones(len(times), dtype=bool)
+    steps = (times - EPOCH).total_seconds().to_numpy() / 60.0 / GRID_MINUTES
+    for lo, hi in windows:
+        keep &= ~((steps >= lo) & (steps < hi))
+    return keep
+
+
+def make_synthetic_creek(
+    n_steps,
+    seed,
+    sites=None,
+    inventory=None,
+    spill=None,
+    rain=None,
+    dropout=None,
+    cadence=None,
+    scaler=None,
+):
+    """Builds one fault-free window with known ground truth: build_window's dict plus "truth"."""
+    # spill {site, start, duration, magnitude}, rain {start, duration, magnitude}
+    # dropout {site or "site.var": [(start, end), ...]} in grid steps
+    # cadence {site: minutes between observations}, default 15 and on-grid
+    # The context is only the two clock features, no weather
+    sites = list(sites or SITE_ORDER)
+    inventory = inventory or SITE_INVENTORY
+    dropout = dropout or {}
+    cadence = cadence or {}
+    rng = np.random.default_rng(seed)
+
+    grid = pd.date_range(start=EPOCH, periods=n_steps, freq=GRID_FREQ, tz="UTC")
+    nodes, node_site, node_var = build_node_registry(inventory, sites)
+
+    frames = {}
+    for site in sites:
+        times = _obs_times(n_steps, cadence.get(site, GRID_MINUTES))
+        cols = {}
+        for var in inventory.get(site, []):
+            vals = _series(site, var, times, rng, spill, rain)
+            keep = _drop(times, dropout.get(site, []))
+            keep &= _drop(times, dropout.get(f"{site}.{var}", []))
+            cols[var] = np.where(keep, vals, np.nan)
+        frames[site] = pd.DataFrame(cols, index=times).rename_axis("datetime")
+
+    values, staleness, target_val, target_mask = regrid_to_nodes(frames, grid, nodes)
+
+    if scaler is None:
+        scaler = NodeScaler().fit(values, target_mask)
+
+    truth = {
+        "spill": dict(spill) if spill else None,
+        "spill_sites": (
+            {spill["site"]: (1.0, 0), **downstream_paths(spill["site"])} if spill else {}
+        ),
+        "rain": dict(rain) if rain else None,
+        "unconnected_pairs": unconnected_pairs(sites),
+        "flow_weights": flow_weights(),
+        "travel_steps": TRAVEL_STEPS,
+        "raw_values": values.copy(),
+    }
+
+    return {
+        "values": scaler.transform(values),
+        "staleness": staleness,
+        "target_val": np.nan_to_num(scaler.transform(target_val)).astype(np.float32),
+        "target_mask": target_mask,
+        "context": add_context_features(grid).to_numpy(dtype=np.float32),
+        "grid": grid,
+        "nodes": nodes,
+        "node_site": node_site,
+        "node_var": node_var,
+        "scaler": scaler,
+        "truth": truth,
+    }
+
+
+def node_magnitude(win, node_index, mult=1.0):
+    """Raw-unit fault size for this node's variable, in that node's scaled units."""
+    var = win["nodes"][node_index].var
+    return BASE_MAG[var] * mult / float(win["scaler"].std[node_index])
+
+
+def inject(win, node_index, shape, mag=0.0, frac=0.0, seed=0, lo=F_LO, hi=F_HI, anchor=F_ANCHOR):
+    """Faults one node (all of them for slow_all) over [lo, hi). Returns (values, target, truth)."""
+    # values is the full modified (T, N) scaled series, target the (N,) anchor observation
+    # Doesn't read the model. Scoring may compare against the returned truth and only that
+    v = win["values"].copy()
+    t = win["target_val"][anchor].copy()
+    rng = np.random.default_rng(seed)
+    faulted = [node_index]
+
+    if shape == "stuck":
+        v[lo:hi, node_index] = v[lo, node_index]
+        t[node_index] = v[lo, node_index]
+    elif shape == "stale":
+        v[lo:hi, node_index] = v[lo, node_index]
+    elif shape == "partial":
+        # The node's own normal variance over this stretch, before freezing it
+        sd = float(np.std(win["values"][lo:hi, node_index]))
+        noise = rng.normal(0.0, sd * frac, size=hi - lo)
+        v[lo:hi, node_index] = v[lo, node_index] + noise
+        t[node_index] = v[anchor, node_index]
+    elif shape == "drift":
+        ramp = np.linspace(0.0, mag, hi - lo)
+        v[lo:hi, node_index] += ramp
+        t[node_index] += ramp[anchor - lo]
+    elif shape == "spike":
+        # Onset at the anchor. The window the model conditions on is clean, and the step
+        # lands on the observation being predicted
+        v[anchor:hi, node_index] += mag
+        t[node_index] += mag
+    elif shape == "decouple":
+        # Reflect about the window mean. Mean and variance stay exactly the same and only the
+        # correlation with the siblings flips, the case reconstruction should catch and the
+        # other channels can't
+        seg = v[lo:hi, node_index]
+        v[lo:hi, node_index] = 2.0 * seg.mean() - seg
+        t[node_index] = v[anchor, node_index]
+    elif shape == "slow_all":
+        # All nodes drift together. The forecast sees a tiny per-step delta and the
+        # leave-one-out channel sees agreeing neighbours. Both should be weak; only the window
+        # shape changed
+        faulted = list(range(v.shape[1]))
+        for i in faulted:
+            ramp = np.linspace(0.0, node_magnitude(win, i, mag), hi - lo)
+            v[lo:hi, i] += ramp
+            t[i] += ramp[anchor - lo]
+    else:
+        raise ValueError(f"unknown fault shape {shape!r}")
+
+    truth = {
+        "shape": shape,
+        "nodes": faulted,
+        "magnitude": float(mag),
+        "frac": float(frac),
+        "window": (lo, hi),
+        "anchor": anchor,
+        "node_keys": [win["nodes"][i].key for i in faulted],
+    }
+    return v, t, truth
+
+
+def fault_cases(win, shapes=SHAPES, mults=MULTS, fracs=PARTIAL_FRACS, seed=0):
+    """Every sweep case as (values, target, truth). slow_all comes once per magnitude."""
+    n = win["values"].shape[1]
+    for shape in shapes:
+        if shape == "slow_all":
+            for mult in mults:
+                yield inject(win, 0, shape, mag=mult, seed=seed)
+        elif shape == "partial":
+            for i in range(n):
+                for frac in fracs:
+                    yield inject(win, i, shape, frac=frac, seed=seed + i)
+        elif shape in ("stuck", "stale", "decouple"):
+            for i in range(n):
+                yield inject(win, i, shape, seed=seed + i)
+        else:
+            for i in range(n):
+                for mult in mults:
+                    yield inject(win, i, shape, mag=node_magnitude(win, i, mult), seed=seed + i)

@@ -1,9 +1,11 @@
 from __future__ import annotations
+
 import logging
 from datetime import datetime
-from typing import Optional
+
 import pandas as pd
 import requests
+
 from strawberrywatch.config import Config
 
 logger = logging.getLogger(__name__)
@@ -19,16 +21,16 @@ _NWS_PROPERTIES = [
 def fetch_nws_weather(
     start_time,
     end_time,
-    station_id: Optional[str] = None,
+    station_id: str | None = None,
 ) -> pd.DataFrame:
     """
-    Fetches air temperature from the NWS station over [start_time, end_time].
+    Fetch air temperature from the NWS station over [start_time, end_time].
 
     Returns a DataFrame with a UTC DatetimeIndex and an air_temp_c column, or
     an empty DataFrame on failure.
 
     NWS only keeps a ~7-day rolling window for personal stations like LBNL1.
-    Requests for longer windows silently return only what's available.
+    Requests for longer windows return only what's available, without an error.
     """
     station = station_id or Config.NWS_STATION_ID
     base_url = f"https://api.weather.gov/stations/{station}/observations"
@@ -38,7 +40,7 @@ def fetch_nws_weather(
     }
     params = {
         "start": _ensure_utc_suffix(start_time),
-        "end":   _ensure_utc_suffix(end_time),
+        "end": _ensure_utc_suffix(end_time),
         "limit": 500,
     }
 
@@ -61,8 +63,7 @@ def fetch_nws_weather(
 
         if resp.status_code != 200:
             logger.error(
-                f"NWS API error {resp.status_code} for station {station}: "
-                f"{resp.text[:200]}"
+                f"NWS API error {resp.status_code} for station {station}: {resp.text[:200]}"
             )
             break
 

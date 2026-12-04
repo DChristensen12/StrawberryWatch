@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<h1>Overview</h1>
+
+{{ sw.overview_box(waiting, flagged, late, stale, stale_text, url_for('main.unusual')) }}
+
+<dl class="sw-facts">
+  {% for fact in facts %}
+    <div class="sw-fact"><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div>
+  {% endfor %}
+</dl>
+{% for line in status.lines %}
+  <p class="muted small">{{ line }}</p>
+{% endfor %}
+<p class="muted small">{{ status.models }} <a href="{{ url_for('main.models') }}">See all models</a></p>
+
+<h2>Data health</h2>
+{% if health.no_nbm_column %}
+  <p><strong>Dusk Crayfish's rain isn't being saved.</strong> The weather table has no <code>rain_nbm_mm</code> column yet. Run <code>setup_tables</code> to add it.</p>
+{% endif %}
+{% if health.problems %}
+  <p>Sensor problems, not creek alerts. Each one is emailed{% if not profile.email_in_env %} to Admin and SCMG{% endif %} when it starts and when it clears.</p>
+  <ul>
+    {% for p in health.problems %}<li>{{ p.message }}. Since {{ p.since }}.</li>{% endfor %}
+  </ul>
+{% else %}
+  <p>No sensor problems.</p>
+{% endif %}
+{% if health.checked %}<p class="muted small">Sensors last checked {{ health.checked }}.</p>{% endif %}
+
+<h2>Site map</h2>
+<p>Sites in order of flow, upstream on the left.</p>
+<div class="sw-map-scroll">{{ sw.creek_map(map, "Creek map. " ~ (map.nodes | map(attribute='text') | join('. '))) }}</div>
+<ul class="sw-legend">
+  <li>{{ sw.status('reporting', 'Normal') }}</li>
+  <li>{{ sw.status('late', 'No recent data') }}</li>
+  <li>{{ sw.status('flagged', 'Alert') }}</li>
+  <li>{{ sw.status('muted', 'Alerts off') }}</li>
+  <li>{{ sw.status('unknown', 'Unknown, checks paused') }}</li>
+</ul>
+{% if travelled %}
+  <p class="small">Red arrows show the order the change reached each site.</p>
+{% endif %}
+
+<h2>Sites</h2>
+<p>One mark per hour for the last 24. Full when all four readings came, half when some were missing, empty when none came. Hover or tap a mark for the count.</p>
+<div class="sw-table-scroll">
+  <table class="sw-table">
+    <caption class="visually-hidden">Sites</caption>
+    <thead>
+      <tr><th scope="col">Site</th><th scope="col">Status</th><th scope="col">Last reading</th><th scope="col">Last 24 hours</th></tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+        <tr>
+          <th scope="row"><a href="{{ url_for('main.site', site=row.site) }}">{{ row.site | site_name }}</a>{% if row.site | site_place %}<br><span class="muted small">{{ row.site | site_place }}</span>{% endif %}</th>
+          <td>{{ sw.status(row.status.key, row.status.text) }}</td>
+          <td class="num">{{ row.last or 'None yet' }}</td>
+          <td>{{ sw.reporting_marks(row.marks, row.site | site_name) }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

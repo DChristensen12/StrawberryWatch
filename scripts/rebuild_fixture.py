@@ -6,16 +6,17 @@ anomaly_2026_01_botanical_actuator turned out to hold the same data (one
 overwrote the other when the folder was built). Use this to regenerate a
 corrupted site file from the raw archive instead of hand-patching it.
 
-How the fixtures actually get built (confirmed by matching raw_data against 7 of
+How the fixtures get built (confirmed by matching raw_data against 7 of
 oxford's other, uncorrupted fixture files row-for-row): take that site's raw_data,
 filter to the event's date window, and write it out in whatever order raw_data
 already has it in. No sorting, no snapping to a shared grid. Sites like north_fork_0
-just happen to have raw_data that's already chronological, so their fixtures look
+just happen to have raw_data that's already chronological. Their fixtures look
 sorted, but that's a side effect, not a rule.
 
 Usage:
     python scripts/rebuild_fixture.py --folder data/anomalies/anomaly_2026_01_botanical_actuator --site oxford --output /tmp/oxford_rebuilt.csv
 """
+
 import argparse
 import glob
 import os
@@ -23,13 +24,20 @@ import os
 import pandas as pd
 
 from strawberrywatch import paths
+from strawberrywatch.ingest import fixtures
 
 RAW_DATA_DIR = paths.raw_data_dir()
 RAIN_CACHE_DIR = paths.rain_cache_dir()
 
 FIXTURE_COLUMNS = [
-    "DateTimeUTC", "Meter_Hydros21_Cond", "Meter_Hydros21_Depth", "Meter_Hydros21_Temp",
-    "air_temp_c", "rain_mm", "shortwave_radiation",
+    "DateTimeUTC",
+    "Meter_Hydros21_Cond",
+    "Meter_Hydros21_Depth",
+    "Meter_Hydros21_Temp",
+    "air_temp_c",
+    "rain_mm",
+    "shortwave_radiation",
+    "rain_nbm_mm",
 ]
 
 # site name -> raw_data filename, only listed where it doesn't match "{site}.csv"
@@ -39,9 +47,6 @@ _RAW_FILENAME_OVERRIDES = {
 }
 
 _TIME_CANDIDATES = ["DateTimeUTC", "timestamp", "datetime"]
-
-# same cadence the weather merge in data_loader.py assumes for the 15-min grid
-_ROWS_PER_HOUR = 4
 
 
 def _raw_path_for_site(site):
@@ -55,8 +60,8 @@ def _raw_path_for_site(site):
 def _read_flexible_csv(path):
     """
     Raw files aren't consistent about delimiter. Sniff first with sep=None; if
-    that collapses everything into one fused column (its name has a tab or
-    comma baked into it), the sniffer picked wrong, so retry with tab then comma.
+    that collapses the file into one fused column (its name has a tab or comma
+    baked into it), the sniffer picked wrong. Retry with tab, then comma.
     """
     df = pd.read_csv(path, sep=None, engine="python")
     if len(df.columns) == 1 and ("\t" in df.columns[0] or "," in df.columns[0]):
@@ -103,7 +108,8 @@ def _event_window(folder, exclude_sites):
         exclude_sites = set(exclude_sites)
 
     candidates = [
-        f for f in glob.glob(os.path.join(folder, "*.csv"))
+        f
+        for f in glob.glob(os.path.join(folder, "*.csv"))
         if os.path.splitext(os.path.basename(f))[0] not in exclude_sites
     ]
     if not candidates:
@@ -126,7 +132,7 @@ def _rain_cache_path(start, end):
 
 
 def _find_covering_rain_cache(start, end):
-    """Returns a cached rain_mm series covering [start, end], or None if nothing covers it."""
+    """Returns a cached rain_mm series covering [start, end], or None if no cache covers it."""
     if not os.path.isdir(RAIN_CACHE_DIR):
         return None
     for fname in sorted(os.listdir(RAIN_CACHE_DIR)):
@@ -147,15 +153,19 @@ def _find_covering_rain_cache(start, end):
     return None
 
 
-def _get_weather_hourly(start, end):
+def _get_weather(start, end):
     """
-    Returns hourly air_temp_c, rain_mm, shortwave_radiation for [start, end].
+    Returns 15-minute air_temp_c, rain_mm, shortwave_radiation, rain_nbm_mm for [start, end].
     Rain reuses data/rain_cache/ when a cache file already covers the range.
-    air_temp_c/shortwave_radiation have no cache of their own, so they always
+    air_temp_c/shortwave_radiation have no cache of their own and always
     come straight from Open-Meteo. If rain wasn't cached, this fetch supplies
     it too and gets written to rain_cache under the usual rain_{start}_{end}.csv name.
+    rain_nbm_mm is NBM's rain, for a checkpoint that trained on it, and isn't cached.
     """
-    from strawberrywatch.ingest.historical_weather_client import fetch_open_meteo_weather
+    from strawberrywatch.ingest.historical_weather_client import (
+        add_model_rain,
+        fetch_open_meteo_weather,
+    )
 
     cached_rain = _find_covering_rain_cache(start, end)
 
@@ -169,10 +179,17 @@ def _get_weather_hourly(start, end):
     else:
         os.makedirs(RAIN_CACHE_DIR, exist_ok=True)
         cpath = _rain_cache_path(start, end)
-        weather[["rain_mm"]].reset_index().rename(columns={"index": "datetime"}).to_csv(cpath, index=False)
-        print(f"  no cache covered this range, fetched rain fresh and cached to {os.path.basename(cpath)}")
+        weather[["rain_mm"]].reset_index().rename(columns={"index": "datetime"}).to_csv(
+            cpath, index=False
+        )
+        print(
+            f"  no cache covered this range, fetched rain fresh and cached to {os.path.basename(cpath)}"
+        )
 
-    return weather[["air_temp_c", "rain_mm", "shortwave_radiation"]]
+    weather = add_model_rain(weather, start, end)
+    if "rain_nbm_mm" not in weather.columns:
+        raise RuntimeError("Open-Meteo returned no NBM rain for this range")
+    return weather[["air_temp_c", "rain_mm", "shortwave_radiation", "rain_nbm_mm"]]
 
 
 def rebuild(site, folder, output_path, exclude_from_window=None):
@@ -183,18 +200,19 @@ def rebuild(site, folder, output_path, exclude_from_window=None):
 
     raw = _load_raw_site(site)
     in_window = raw[(raw["DateTimeUTC"] >= start) & (raw["DateTimeUTC"] <= end)].copy()
-    print(f"  {len(in_window)}/{len(raw)} raw rows fall in the event window, kept in raw_data's native order")
+    print(
+        f"  {len(in_window)}/{len(raw)} raw rows fall in the event window, kept in raw_data's native order"
+    )
 
-    weather_hourly = _get_weather_hourly(start, end).copy()
-    # accumulated rain gets split evenly across the sub-hourly rows it covers,
-    # same disaggregation data_loader._merge_weather does
-    weather_hourly["rain_mm"] = weather_hourly["rain_mm"] / _ROWS_PER_HOUR
+    # Open-Meteo's rain is the mm that fell in each quarter hour, as live checks
+    # read it. Joined on the quarter hour, with nothing split or divided
+    weather = _get_weather(start, end)
 
     # merge preserves in_window's row order (its native, unsorted order), it
     # only ever adds columns onto the left side
-    in_window["_hour_key"] = in_window["DateTimeUTC"].dt.floor("h")
-    out = in_window.merge(weather_hourly, how="left", left_on="_hour_key", right_index=True)
-    out = out.drop(columns=["_hour_key"])
+    in_window["_quarter_key"] = in_window["DateTimeUTC"].dt.floor("15min")
+    out = in_window.merge(weather, how="left", left_on="_quarter_key", right_index=True)
+    out = out.drop(columns=["_quarter_key"])
 
     out["DateTimeUTC"] = out["DateTimeUTC"].dt.tz_localize(None)
     out = out[FIXTURE_COLUMNS]
@@ -204,17 +222,31 @@ def rebuild(site, folder, output_path, exclude_from_window=None):
         os.makedirs(out_dir, exist_ok=True)
     out.to_csv(output_path, index=False)
     print(f"  wrote {len(out)} rows to {output_path}")
+
+    # A fixture written into data/anomalies gets its new fingerprint recorded
+    for name in fixtures.record():
+        print(f"  recorded fingerprint for {name}")
     return out
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Rebuild one site's fixture CSV from data/raw_data/")
-    parser.add_argument("--folder", required=True, help="event folder, e.g. data/anomalies/anomaly_2026_01_botanical_actuator")
+    parser = argparse.ArgumentParser(
+        description="Rebuild one site's fixture CSV from data/raw_data/"
+    )
+    parser.add_argument(
+        "--folder",
+        required=True,
+        help="event folder, e.g. data/anomalies/anomaly_2026_01_botanical_actuator",
+    )
     parser.add_argument("--site", required=True, help="site name, e.g. oxford")
     parser.add_argument("--output", required=True, help="path to write the rebuilt CSV")
-    parser.add_argument("--exclude-from-window", nargs="*", default=None,
-                         help="extra site names to exclude from event-window derivation, "
-                              "beyond --site itself (e.g. another suspect file in the same folder)")
+    parser.add_argument(
+        "--exclude-from-window",
+        nargs="*",
+        default=None,
+        help="extra site names to exclude from event-window derivation, "
+        "beyond --site itself (e.g. another suspect file in the same folder)",
+    )
     args = parser.parse_args()
     rebuild(args.site, args.folder, args.output, exclude_from_window=args.exclude_from_window)
 

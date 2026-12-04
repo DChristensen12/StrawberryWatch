@@ -1,15 +1,15 @@
 """
-Forecast skill gate: does Dusk Crayfish actually beat trivial baselines at one-step
+Forecast skill gate: does Dusk Crayfish beat trivial baselines at one-step
 conductivity forecasting, on real observed data in the held-out split?
 
-Every anomaly test in the suite passes when reconstruction error is HIGH, so a
-model that just forecasts badly passes those tests for free. This is the test
-that has to pass before any of that is meaningful: if the model doesn't clearly
-beat persistence per node, its error is noise around a lagged value and nothing
-downstream is interpretable.
+The anomaly tests in the suite pass when reconstruction error is HIGH. A model
+that forecasts badly passes them for free. This test has to pass first: if the
+model doesn't clearly beat persistence per node, its error is noise around a
+lagged value and the results downstream can't be interpreted.
 
-Read-only. Doesn't touch the model, the corpus, or anything else in the repo.
+Read-only. Doesn't touch the model, the corpus, or other repo files.
 """
+
 import pickle
 from pathlib import Path
 
@@ -19,12 +19,13 @@ import torch
 
 ROOT = Path(__file__).parent.parent
 
+from main import _MODEL_REGISTRY as MODEL_REGISTRY
 from strawberrywatch import paths
 from strawberrywatch.config import Config
-from strawberrywatch.utils.graph_utils import create_graph_topology
 from strawberrywatch.ingest.data_loader import load_and_preprocess_data
+from strawberrywatch.models import model_calls
 from strawberrywatch.preprocessing.data_processor import prepare_sequences_normalized
-from strawberrywatch.models.Dusk_Crayfish import DuskCrayfish
+from strawberrywatch.utils.graph_utils import create_graph_topology
 
 MODEL_NAME = "dusk_crayfish"
 USE_MASK = True  # matches conftest.py's (dusk_crayfish, True) pairing
@@ -35,14 +36,15 @@ LAG_24H = pd.Timedelta(hours=24)
 
 
 def load_model_and_metadata():
-    meta_path = paths.checkpoints_dir() / f"{MODEL_NAME}_metadata.pkl"
-    weights_path = paths.checkpoints_dir() / f"{MODEL_NAME}_weights.pt"
+    meta_path = paths.model_dir(MODEL_NAME) / f"{MODEL_NAME}_metadata.pkl"
+    weights_path = paths.model_dir(MODEL_NAME) / f"{MODEL_NAME}_weights.pt"
+    # Our own checkpoint metadata
     with open(meta_path, "rb") as f:
-        metadata = pickle.load(f)
+        metadata = pickle.load(f)  # nosec B301
 
-    num_features = len(metadata["feature_cols"])
-    num_nodes = len(metadata["location_to_idx"])
-    model = DuskCrayfish(num_node_features=num_features, num_nodes=num_nodes).to(Config.DEVICE)
+    model = model_calls.build_from_metadata(
+        MODEL_REGISTRY[MODEL_NAME], metadata, device=Config.DEVICE
+    )
     model.load_state_dict(torch.load(weights_path, map_location=Config.DEVICE, weights_only=True))
     model.eval()
     return model, metadata
@@ -59,7 +61,7 @@ def step1_split_and_correspondence(metadata):
     print()
     print("sequences come from a chronological sliding window over sorted timestamps")
     print("(data_processor.py::prepare_sequences_normalized), and split_idx slices that")
-    print("array positionally. No shuffling anywhere in the pipeline -- this IS a")
+    print("array positionally. No shuffling anywhere in the pipeline, this IS a")
     print("chronological split, not random. Held-out is strictly the most recent slice.")
     print()
 
@@ -75,22 +77,26 @@ def step1_split_and_correspondence(metadata):
 
     mean_match = np.allclose(scaler.mean_, metadata["scaler"].mean_)
     scale_match = np.allclose(scaler.scale_, metadata["scaler"].scale_)
-    print(f"checking whether models/{MODEL_NAME}_weights.pt corresponds to this exact split:")
-    print(f"  recomputed scaler vs saved metadata scaler -- mean match: {mean_match}, scale match: {scale_match}")
+    print(f"checking whether {MODEL_NAME}_weights.pt corresponds to this exact split:")
+    print(
+        f"  recomputed scaler vs saved metadata scaler, mean match: {mean_match}, scale match: {scale_match}"
+    )
     if mean_match and scale_match:
         print(f"  MATCH. This checkpoint was fit on {CORPUS_PATH} as it exists right now,")
-        print(f"  so its held-out split is exactly the one computed below.")
+        print("  so its held-out split is exactly the one computed below.")
     else:
-        print(f"  MISMATCH. models/{MODEL_NAME}_weights.pt does NOT correspond to the current")
-        print(f"  corpus/pipeline. Everything below is being computed on a split that does not")
-        print(f"  match what this checkpoint actually held out during its own training -- retrain")
-        print(f"  first (see command at the end) before trusting these numbers.")
+        print(f"  MISMATCH. {MODEL_NAME}_weights.pt does NOT correspond to the current")
+        print("  corpus/pipeline. Everything below is being computed on a split that does not")
+        print("  match what this checkpoint actually held out during its own training, retrain")
+        print("  first (see command at the end) before trusting these numbers.")
     print()
 
     split_idx = int(len(sequences) * Config.TRAIN_SPLIT)
     held_ts = pd.DatetimeIndex(timestamps[split_idx:])
     print(f"total sequences: {len(sequences):,}")
-    print(f"split_idx: {split_idx:,} ({Config.TRAIN_SPLIT:.0%} train / {1 - Config.TRAIN_SPLIT:.0%} held out)")
+    print(
+        f"split_idx: {split_idx:,} ({Config.TRAIN_SPLIT:.0%} train / {1 - Config.TRAIN_SPLIT:.0%} held out)"
+    )
     print(f"held-out sequences: {len(held_ts):,}")
     print(f"held-out date range: {held_ts[0]} -> {held_ts[-1]}")
     print()
@@ -99,7 +105,7 @@ def step1_split_and_correspondence(metadata):
         "edge_index": edge_index,
         "location_to_idx": location_to_idx,
         "feature_cols": feature_cols,
-        "scaler": metadata["scaler"],  # the one the checkpoint actually trained with
+        "scaler": metadata["scaler"],  # the one the checkpoint trained with
         "held_seq": sequences[split_idx:],
         "held_tgt": targets[split_idx:],
         "held_ts": held_ts,
@@ -109,15 +115,10 @@ def step1_split_and_correspondence(metadata):
 
 def build_real_observation_lookups(node_names):
     """
-    Per site: a Series of RAW (un-imputed) conductivity indexed by datetime,
-    read straight off training_corpus.csv, plus the {site}_valid QC column.
-
-    NaN in the raw column means that grid step had no underlying raw sensor
-    reading. Checked this is bit-identical to freshly resampling
-    data/raw_data/ onto the same grid (build_training_corpus.py never imputes
-    -- only prepare_sequences_normalized does, and only in memory at train
-    time), so reading the corpus directly IS the reconstruction the task
-    asked for, not a shortcut around it.
+    Per site, raw (un-imputed) conductivity by datetime straight off
+    training_corpus.csv, plus its {site}_valid QC column. NaN means no raw
+    reading at that grid step. This matches resampling data/raw_data/ bit for
+    bit, since the corpus isn't imputed on disk.
     """
     corpus = pd.read_csv(CORPUS_PATH)
     corpus["datetime"] = pd.to_datetime(corpus["datetime"], utc=True)
@@ -132,24 +133,22 @@ def build_real_observation_lookups(node_names):
 
 def run_model_over_held_out(model, edge_index, held_seq, held_node_mask, num_nodes, batch_size=256):
     """
-    Same calling convention test_anomaly_detection.py::_reconstruction_errors
-    uses (node_mask passed when USE_MASK, model.eval() + no_grad already set),
-    just batched instead of one sequence at a time. Verified first that this
-    model has no batch-dependent layers (no batchnorm, dropout is off in
-    eval()) -- batched output matched single-sequence output to float32
-    precision (max abs diff ~6e-8) on a synthetic check, so this is a speed
-    fix, not a change to what's being measured. 5,820 sequences one at a time
-    didn't finish in 10 minutes; this does.
+    The same call as test_anomaly_detection's _reconstruction_errors, batched.
+    The model has no batch-dependent layers, and batched output matched one at
+    a time to float32 precision (max abs diff about 6e-8). Only speed
+    changes. 5,820 sequences one at a time didn't finish in 10 minutes.
     """
+    assert held_seq.shape[2] == num_nodes, (
+        f"caller says {num_nodes} nodes, sequences carry {held_seq.shape[2]}"
+    )
     preds = []
     with torch.no_grad():
         for i in range(0, len(held_seq), batch_size):
-            seq_t = torch.FloatTensor(held_seq[i:i+batch_size]).to(Config.DEVICE)
+            seq_t = torch.FloatTensor(held_seq[i : i + batch_size]).to(Config.DEVICE)
+            mask_t = None
             if USE_MASK:
-                mask_t = torch.BoolTensor(held_node_mask[i:i+batch_size]).to(Config.DEVICE)
-                pred = model(seq_t, edge_index, batch_size=len(seq_t), num_nodes=num_nodes, node_mask=mask_t)
-            else:
-                pred = model(seq_t, edge_index, batch_size=len(seq_t), num_nodes=num_nodes)
+                mask_t = torch.BoolTensor(held_node_mask[i : i + batch_size]).to(Config.DEVICE)
+            pred = model_calls.run_sequence_model(model, seq_t, edge_index, mask_t)
             preds.append(pred.cpu().numpy())
     return np.concatenate(preds, axis=0)  # (n_held, num_nodes, num_features)
 
@@ -179,7 +178,7 @@ def main():
     print("STEP 2: filtering to real observations")
     print("=" * 70)
     print("method: raw corpus NaN pattern for {site}_conductivity (verified equivalent")
-    print("to re-resampling data/raw_data/ onto the grid -- build_training_corpus.py")
+    print("to re-resampling data/raw_data/ onto the grid, build_training_corpus.py")
     print("applies no imputation, so the corpus's own NaN IS that reconstruction).")
     print()
 
@@ -238,7 +237,9 @@ def main():
         n_dropped_by_lag = int(info["stage1_keep"].sum() - final_keep.sum())
         n = int(final_keep.sum())
 
-        print(f"\n[{site}] stage1 ok={info['n_stage1']:,}, dropped for missing lag={n_dropped_by_lag:,}, final n={n:,}")
+        print(
+            f"\n[{site}] stage1 ok={info['n_stage1']:,}, dropped for missing lag={n_dropped_by_lag:,}, final n={n:,}"
+        )
 
         if n < MIN_EVALUABLE:
             rows.append({"node": site, "n": n, "verdict": "INSUFFICIENT DATA (after lag filter)"})
@@ -274,23 +275,25 @@ def main():
         residuals = target_n - model_n
         autocorr = float(pd.Series(residuals).autocorr(lag=1))
 
-        rows.append({
-            "node": site,
-            "n": n,
-            "mae_persist_norm": mae(target_n, persist_n),
-            "mae_diurnal_norm": mae(target_n, diurnal_n),
-            "mae_model_norm": mae(target_n, model_n),
-            "rmse_persist_norm": rmse(target_n, persist_n),
-            "rmse_diurnal_norm": rmse(target_n, diurnal_n),
-            "rmse_model_norm": rmse(target_n, model_n),
-            "mae_persist_raw": mae(target_raw, persist_raw),
-            "mae_diurnal_raw": mae(target_raw, diurnal_raw_v),
-            "mae_model_raw": mae(target_raw, model_raw),
-            "skill_vs_persist": skill_persist,
-            "skill_vs_diurnal": skill_diurnal,
-            "resid_autocorr_lag1": autocorr,
-            "verdict": verdict,
-        })
+        rows.append(
+            {
+                "node": site,
+                "n": n,
+                "mae_persist_norm": mae(target_n, persist_n),
+                "mae_diurnal_norm": mae(target_n, diurnal_n),
+                "mae_model_norm": mae(target_n, model_n),
+                "rmse_persist_norm": rmse(target_n, persist_n),
+                "rmse_diurnal_norm": rmse(target_n, diurnal_n),
+                "rmse_model_norm": rmse(target_n, model_n),
+                "mae_persist_raw": mae(target_raw, persist_raw),
+                "mae_diurnal_raw": mae(target_raw, diurnal_raw_v),
+                "mae_model_raw": mae(target_raw, model_raw),
+                "skill_vs_persist": skill_persist,
+                "skill_vs_diurnal": skill_diurnal,
+                "resid_autocorr_lag1": autocorr,
+                "verdict": verdict,
+            }
+        )
 
     print()
     print("=" * 70)
@@ -308,7 +311,7 @@ def main():
     print("=" * 70)
     print("computed on the same final-filtered, chronologically-ordered residual series")
     print("as the table above. Gaps from filtering mean 'lag-1' is 'previous surviving")
-    print("point', not always exactly 15 minutes back -- caveat, not a rewrite of the metric.")
+    print("point', not always exactly 15 minutes back, caveat, not a rewrite of the metric.")
     for _, row in df.iterrows():
         if "resid_autocorr_lag1" in row and pd.notna(row.get("resid_autocorr_lag1")):
             print(f"  {row.name:15s} autocorr(resid, lag=1) = {row['resid_autocorr_lag1']:.4f}")
@@ -335,7 +338,7 @@ def main():
             print(f"  - {name}: {v}")
         print()
         print("Any node listed above means its anomaly-detection results are not currently")
-        print("interpretable -- the reconstruction error there could just be persistence error")
+        print("interpretable, the reconstruction error there could just be persistence error")
         print("in disguise (or, for insufficient nodes, there isn't enough real data this")
         print("window to know either way).")
 

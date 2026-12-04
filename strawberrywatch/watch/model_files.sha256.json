@@ -1,0 +1,9 @@
+{
+  "cobble_shoal_calibration_real.json": "4e8f76506772a9ce40325aa9e6315c2daee0537400189ac69b21e9f6fd86dd93",
+  "cobble_shoal_weights.pt": "de2950c7eb59880d64475d0f26816f87b1efab424ec6dfcd024cb453357048d5",
+  "dusk_crayfish_serving.json": "582d2a557ad1f56d008105f3799302cff9546311a4fedb97916036600cbcdb00",
+  "dusk_crayfish_weights.pt": "17a6355d048b0d999bb048960c6eb446a67ded89949b8ba5ed0c2b0fa4cd1bc9",
+  "flame_skimmer_temp_clock.pt": "4bfc66104cb2be6df21557d162eebbe8ef37081083a4bfd33f97735581f40d6e",
+  "flame_skimmer_temp_clock_calibration.json": "3862757dbe6b8a5567a20b7f1cf76c06315347302f34409768e099a9090e2d83",
+  "water_strider_calibration.json": "30de5bb43e422d0c589cd9eb120d01155193127cc3f206db406b13e0da4a410a"
+}

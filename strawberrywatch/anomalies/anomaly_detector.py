@@ -1,89 +1,84 @@
-import inspect
-
 import numpy as np
 import pandas as pd
 import torch
 
 from strawberrywatch.config import Config
+from strawberrywatch.models import model_calls
 
-# Same sustained-crossing bar tests/test_anomaly_detection.py uses, ported so
-# a lone noisy point doesn't flag but a real event does. Applies to both rules
-# below, "sustained" means at least this many scored timesteps over threshold
-# in the window, not necessarily consecutive -- that's what the test path
-# means by it and what the deployment battery was validated against.
+# Scored steps over the line a rule needs in the window, not necessarily in a
+# row. One noisy point can't flag on its own. Applies to both rules.
 MIN_TIMESTEPS_OVER_THRESHOLD = 3
 
-# Rule 2: how many robust deviations from a node's normal conductivity level
-# before it counts as shifted. Starting guess, not yet calibrated -- Stage 3
-# is what tells us if this is too loose or too tight.
+# Rule 2: robust deviations from a node's normal level before it counts as
+# shifted. A starting guess, not calibrated yet.
 LEVEL_SHIFT_K = 4.0
 
-# Same "don't judge on scraps" bar tests/test_anomaly_detection.py uses. A node
-# with fewer than this many REAL (non-fabricated) readings in the window
-# doesn't get scored at all -- see _extract_real_mask below for why that's
-# not optional.
+# Real readings a node needs in the window to be judged at all (see _extract_real_mask)
 MIN_TIMESTEPS_TO_JUDGE = 30
 
 
 def run_model_over_sequences(model, sequences, node_mask, edge_index, device):
     """
-    One forward pass over a batch of sequences, per-node predictions kept
-    (never averaged). Passes node_mask only if the loaded model class accepts
-    it, the same check trainer.py uses, so this works no matter which model the
-    registry handed us.
-
-    sequences: (T, seq_len, num_nodes, num_features) normalized
-    node_mask: (T, seq_len, num_nodes) bool, or None
-    Returns predictions, (T, num_nodes, num_features) normalized.
+    One forward pass over a batch, keeping per-node predictions. node_mask only
+    goes to models that take it. sequences is (T, seq_len, nodes, features),
+    normalized, and predictions come back as (T, nodes, features).
     """
     model.eval()
     model = model.to(device)
     edge_index = edge_index.to(device)
 
-    supports_node_mask = "node_mask" in inspect.signature(model.forward).parameters
-
     with torch.no_grad():
         seq_tensor = torch.FloatTensor(sequences).to(device)
-        kwargs = dict(batch_size=len(sequences), num_nodes=sequences.shape[2])
-        if supports_node_mask and node_mask is not None:
-            kwargs["node_mask"] = torch.BoolTensor(node_mask).to(device)
-        predictions = model(seq_tensor, edge_index, **kwargs)
+        mask_tensor = None if node_mask is None else torch.BoolTensor(node_mask).to(device)
+        predictions = model_calls.run_sequence_model(model, seq_tensor, edge_index, mask_tensor)
 
     return predictions.cpu().numpy()
 
 
 def _extract_rain_series(df_original, locations):
-    """
-    Pulls rain from the first known location, because rain is one shared
-    weather signal over the whole small creek, not a per-node quantity, so one
-    site's rain_mm column speaks for all of them. Returns a rain_mm Series
-    indexed by datetime, or None if rain data isn't available this run.
-    """
+    """Rain per quarter hour from every site's rows, since it's the same across the creek. Or None."""
     has_rain = (
         df_original is not None
-        and 'rain_mm' in df_original.columns
-        and not df_original['rain_mm'].isna().all()
-        and 'location' in df_original.columns
+        and "rain_mm" in df_original.columns
+        and not df_original["rain_mm"].isna().all()
         and len(locations) > 0
-        and (df_original['location'] == locations[0]).any()
     )
     if not has_rain:
         return None
-    site_rows = df_original[df_original['location'] == locations[0]]
-    return site_rows['rain_mm']
+    # one value a quarter hour, whichever site's row carries it. A gap stays NaN
+    rain = pd.to_numeric(df_original["rain_mm"], errors="coerce")
+    return rain.groupby(pd.DatetimeIndex(rain.index).floor("15min")).first()
 
 
-def _rain_multipliers(timestamps, rain_series, rain_window_hours, rain_threshold_multiplier,
-                       rain_amount_threshold, post_rain_decay_hours):
+def rain_known(timestamps, rain_series, hours, step="15min"):
+    """True at each timestamp whose trailing hours of rain have a value every quarter hour."""
+    stamps = pd.DatetimeIndex(timestamps)
+    if rain_series is None or len(stamps) == 0:
+        return np.zeros(len(stamps), dtype=bool)
+    rain = pd.Series(rain_series.to_numpy(dtype=float), index=pd.DatetimeIndex(rain_series.index))
+    rain = rain.groupby(rain.index.floor(step)).first()
+    lookback = pd.Timedelta(hours=hours)
+    grid = pd.date_range((stamps.min() - lookback).floor(step), stamps.max().ceil(step), freq=step)
+    missing = rain.reindex(grid).isna().to_numpy(dtype=np.int64)
+    run = np.concatenate([[0], np.cumsum(missing)])
+    # quarter hours from ts - hours to ts, both ends in, as the lookback sum counts them
+    hi = np.searchsorted(grid, stamps.floor(step), side="right")
+    lo = np.searchsorted(grid, (stamps - lookback).ceil(step), side="left")
+    return (run[hi] - run[lo]) == 0
+
+
+def _rain_multipliers(
+    timestamps,
+    rain_series,
+    rain_window_hours,
+    rain_threshold_multiplier,
+    rain_amount_threshold,
+    post_rain_decay_hours,
+):
     """
-    Rule 1's rain adjustment: full multiplier the moment lookback rain clears
-    the floor, then a linear taper back to 1.0 over post_rain_decay_hours once
-    it stops. Note this is a step, not the saturation-scaled ramp
-    tests/test_anomaly_detection.py's _rain_adjusted_thresholds uses. The two
-    rain formulas in this codebase disagree and production uses this one. Worth
-    reconciling in the rain tuning pass.
-
-    Returns (multipliers, rain_flags), both length len(timestamps).
+    Rule 1's rain adjustment. The full multiplier once lookback rain clears the
+    floor, then a straight taper back to 1 over post_rain_decay_hours after it
+    stops. Returns (multipliers, rain_flags), one per timestamp.
     """
     n = len(timestamps)
     multipliers = np.ones(n, dtype=float)
@@ -91,7 +86,11 @@ def _rain_multipliers(timestamps, rain_series, rain_window_hours, rain_threshold
     if rain_series is None or rain_series.empty:
         return multipliers, rain_flags
 
+    known = rain_known(timestamps, rain_series, rain_window_hours)
     for i, ts in enumerate(timestamps):
+        # Unknown rain keeps the dry line. It's never read as no rain
+        if not known[i]:
+            continue
         lookback_start = ts - pd.Timedelta(hours=rain_window_hours)
         recent = rain_series[(rain_series.index >= lookback_start) & (rain_series.index <= ts)]
         if recent.sum() > rain_amount_threshold:
@@ -100,7 +99,9 @@ def _rain_multipliers(timestamps, rain_series, rain_window_hours, rain_threshold
             continue
 
         decay_start = ts - pd.Timedelta(hours=rain_window_hours + post_rain_decay_hours)
-        prior = rain_series[(rain_series.index >= decay_start) & (rain_series.index < lookback_start)]
+        prior = rain_series[
+            (rain_series.index >= decay_start) & (rain_series.index < lookback_start)
+        ]
         wet = prior.index[prior > rain_amount_threshold]
         if len(wet) > 0:
             most_recent_wet = wet.max()
@@ -115,44 +116,39 @@ def _rain_multipliers(timestamps, rain_series, rain_window_hours, rain_threshold
 
 def _extract_real_mask(df_original, timestamps, location_to_idx):
     """
-    (T, num_nodes) bool, True where that node has an actual conductivity
-    reading at that timestep, straight from the raw data, not from node_mask.
+    (T, nodes) bool, True where a node really reported conductivity, read from
+    the raw data instead of node_mask.
 
-    node_mask/target_mask (from prepare_sequences_normalized) only carry
-    signal when the source data has a QC 'valid' column, which only exists
-    for the wide training-corpus format (scripts/build_training_corpus.py). A
-    live API pull has no such column, so node_mask defaults to all-True
-    everywhere, including for a node with zero rows this window -- it was
-    never told "this node is absent," only ever told "nothing flagged this as
-    QC-bad." Scoring a node whose target is the zero-fill placeholder
-    (permanently-absent cells get zeroed before this function ever sees them)
-    against the model's real prediction produces a huge, completely fake
-    error. This is a second, independent check: not "is this QC-trustworthy"
-    but "did a sensor actually report here at all."
+    node_mask only means something when the data has a QC valid column. A live
+    API pull doesn't, and there it's all True even for a node with no rows.
+    Scoring that node's zero-filled target against a real prediction makes a
+    huge fake error. This checks whether a sensor reported at all.
     """
     num_nodes = len(location_to_idx)
     real_mask = np.zeros((len(timestamps), num_nodes), dtype=bool)
-    if df_original is None or 'location' not in df_original.columns or 'conductivity' not in df_original.columns:
-        return real_mask  # no raw data to check against, treat everything as unreal rather than guess
+    if (
+        df_original is None
+        or "location" not in df_original.columns
+        or "conductivity" not in df_original.columns
+    ):
+        return (
+            real_mask  # no raw data to check against, treat all of it as unreal instead of guessing
+        )
     for site, node_idx in location_to_idx.items():
-        site_rows = df_original[df_original['location'] == site]
+        site_rows = df_original[df_original["location"] == site]
         if site_rows.empty:
             continue
-        real_mask[:, node_idx] = site_rows['conductivity'].reindex(timestamps).notna().to_numpy()
+        real_mask[:, node_idx] = site_rows["conductivity"].reindex(timestamps).notna().to_numpy()
     return real_mask
 
 
-def _rain_adjust_level_k(k, timestamps, rain_series):
+def _rain_adjust_level_k(k, rain_multipliers):
     """
-    Hook for Rule 2's rain behavior. Currently a flat pass-through, k unchanged
-    at every timestep, deliberately not wired to Rule 1's multiplier. Rain
-    raises the model's forecast error (what Rule 1 tunes for) for a different
-    reason than it raises the water's actual level (what Rule 2 looks at), so
-    inheriting Rule 1's multiplier here isn't obviously correct, just
-    convenient. Leaving this as an explicit no-op hook rather than guessing,
-    the deployment battery is what tells us whether Rule 2 even needs it.
+    Rule 2's line, raised by Rule 1's rain multipliers when the checkpoint asks
+    for it with level_line_in_rain. Storms dilute the creek, and replayed from
+    June 2025 to November 2026, 180 of 190 level alerts began within 48 h of rain.
     """
-    return np.full(len(timestamps), float(k))
+    return float(k) * np.asarray(rain_multipliers, dtype=float)
 
 
 def _longest_run(bool_array):
@@ -164,78 +160,109 @@ def _longest_run(bool_array):
     return longest
 
 
-def _rule1_forecast_residual(errors_node, error_median, error_iqr, node_threshold, rain_multipliers):
+def _rule1_forecast_residual(
+    errors_node,
+    error_median,
+    error_iqr,
+    node_threshold,
+    rain_multipliers,
+    min_timesteps_over=MIN_TIMESTEPS_OVER_THRESHOLD,
+):
     """
-    Ported from tests/test_anomaly_detection.py: robust-normalized reconstruction
-    error against a per-node, rain-adjusted threshold. Catches onsets and ramps,
-    anything that keeps surprising the model step after step. Structurally blind
-    to a clean step/spike past the first timestep or two, since the model
-    absorbs a level shift into its own forecast almost immediately -- that gap
-    is exactly what Rule 2 exists to cover.
+    Rule 1: robust-normalized forecast error against a per-node, rain-adjusted
+    threshold. Catches onsets and ramps. A clean step goes quiet after a step or
+    two because the model absorbs it, which is the gap Rule 2 covers.
     """
     normalized = (errors_node - error_median) / error_iqr
     thresholds = node_threshold * rain_multipliers
     over = normalized > thresholds
     n_over = int(over.sum())
     return {
-        "flagged": n_over >= MIN_TIMESTEPS_OVER_THRESHOLD,
+        "flagged": n_over >= min_timesteps_over,
         "n_over_threshold": n_over,
         "longest_run": _longest_run(over),
         "peak_deviation": float(normalized.max()) if len(normalized) else float("nan"),
+        # Which real steps went over, for whatever points at the readings
+        "over": over,
+        # Step-by-step scores, for serving to hand out with the verdict
+        "score": normalized,
+        "threshold": thresholds,
     }
 
 
-def _rule2_level_shift(level_node, cond_median, cond_iqr, k):
+def _rule2_level_shift(
+    level_node, cond_median, cond_iqr, k, min_timesteps_over=MIN_TIMESTEPS_OVER_THRESHOLD
+):
     """
-    Level-shift rule: how far the node's actual normalized conductivity sits
-    from where it normally sits, in robust deviations, sustained over multiple
-    timesteps. cond_median/cond_iqr anchor on the LEVEL itself, not the model's
-    error, which is what lets this stay flagged for as long as the water
-    actually stays elevated, even after Rule 1's residual has gone quiet.
+    Rule 2: how far a node's conductivity level sits from its normal level, in
+    robust deviations, sustained. It anchors on the level and not the model's
+    error, and stays flagged for as long as the water does.
     """
     deviation = (level_node - cond_median) / cond_iqr
     over = np.abs(deviation) > k
     n_over = int(over.sum())
     return {
-        "flagged": n_over >= MIN_TIMESTEPS_OVER_THRESHOLD,
+        "flagged": n_over >= min_timesteps_over,
         "n_over_threshold": n_over,
         "longest_run": _longest_run(over),
         "peak_deviation": float(np.abs(deviation).max()) if len(deviation) else float("nan"),
+        "over": over,
+        "score": np.abs(deviation),
+        "threshold": np.broadcast_to(np.asarray(k, dtype=float), deviation.shape),
     }
 
 
-def detect_anomalies(model, sequences, targets, timestamps, node_mask, edge_index, metadata,
-                      df_original=None, locations=None, device=Config.DEVICE):
+def detect_anomalies(
+    model,
+    sequences,
+    targets,
+    timestamps,
+    node_mask,
+    edge_index,
+    metadata,
+    df_original=None,
+    locations=None,
+    device=None,
+    operating_point=None,
+    rain_params=None,
+):
     """
-    Production detection, per node, never averaged. Runs the model with
-    node_mask so feature propagation and masked pooling actually happen live,
-    then scores each node against both rules independently. A node is
-    anomalous if either rule fires; which one fired is in the result, since an
-    onset (Rule 1) and a sustained abnormal level (Rule 2) mean different
-    things operationally.
+    Production detection, per node, without averaging. Runs the model with
+    node_mask and scores each node against both rules. A node is flagged if
+    either fires, and the result says which, since an onset (Rule 1) and a
+    lasting level (Rule 2) mean different things on the ground.
 
-    metadata needs feature_cols, location_to_idx, error_median, error_iqr,
-    node_thresholds (Rule 1), and cond_median, cond_iqr (Rule 2) -- all written
-    by trainer.py/main.py's train path. A node missing from node_thresholds
-    (never calibrated, e.g. not enough real data at train time) is skipped
-    rather than guessed at.
+    metadata needs feature_cols, location_to_idx, error_median, error_iqr and
+    node_thresholds for Rule 1, plus cond_median and cond_iqr for Rule 2. A node
+    without a threshold is skipped, not guessed at.
 
-    df_original is also what tells this function which timesteps are REAL for
-    each node, as opposed to the zero-fill placeholder permanently-absent
-    cells get. Without that check a fully offline node (no rows in df_original
-    at all) still gets scored against its fabricated zero target, which reads
-    as a huge fake error/level deviation and flags a node that reported
-    nothing. See _extract_real_mask. Pass df_original or this will silently
-    treat every node as having zero real data and skip all of them, not treat
-    everything as real -- the unsafe direction is assuming real, not the other
-    way around.
+    Pass df_original. It's how real readings are told apart from zero-filled
+    gaps (see _extract_real_mask). Without it we skip every node, the safe way
+    round.
 
-    Returns a dict keyed by site name. A node that never got real data this
-    window: {"judged": False, "reason": "insufficient_real_data", ...}. A node
-    that did: {"judged": True, "flagged": bool, "rules_fired": [...],
-    "rule1": {...}, "rule2": {...}, "n_real": int}. Plus rain_flags, the
-    per-timestep bool array of whether rain was pushing Rule 1's threshold up.
+    operating_point and rain_params override our fitted constants, for anyone
+    running this on a different feed.
+
+    Returns {site: result}. An unjudged node is {"judged": False, "reason": ...},
+    a judged one has flagged, rules_fired, rule1, rule2 and n_real. rain_flags
+    says, per step, whether rain was raising Rule 1's line.
     """
+    if device is None:
+        device = Config.DEVICE
+    op = {
+        "min_timesteps_over": MIN_TIMESTEPS_OVER_THRESHOLD,
+        "min_timesteps_to_judge": MIN_TIMESTEPS_TO_JUDGE,
+        "level_shift_k": LEVEL_SHIFT_K,
+        **(operating_point or {}),
+    }
+    rain = {
+        "rain_window_hours": Config.RAIN_WINDOW_HOURS,
+        "rain_threshold_multiplier": Config.RAIN_THRESHOLD_MULTIPLIER,
+        "rain_amount_threshold": Config.RAIN_AMOUNT_THRESHOLD,
+        "post_rain_decay_hours": Config.POST_RAIN_DECAY_HOURS,
+        **(rain_params or {}),
+    }
+
     feature_cols = metadata["feature_cols"]
     location_to_idx = metadata["location_to_idx"]
     error_median = metadata.get("error_median", {})
@@ -245,12 +272,13 @@ def detect_anomalies(model, sequences, targets, timestamps, node_mask, edge_inde
     cond_iqr = metadata.get("cond_iqr", {})
 
     if "conductivity" not in feature_cols:
-        raise ValueError("detect_anomalies needs conductivity in feature_cols, nothing else is scored.")
+        raise ValueError(
+            "detect_anomalies needs conductivity in feature_cols, nothing else is scored."
+        )
     cond_idx = feature_cols.index("conductivity")
 
     idx_to_location = {idx: loc for loc, idx in location_to_idx.items()}
-    # needs to support boolean fancy-indexing below (timestamps[real]), a plain
-    # list (what prepare_sequences_normalized actually returns) doesn't
+    # A DatetimeIndex, for timestamps[real]. The plain list it arrives as can't do that.
     timestamps = pd.DatetimeIndex(timestamps)
 
     predictions = run_model_over_sequences(model, sequences, node_mask, edge_index, device)
@@ -259,41 +287,77 @@ def detect_anomalies(model, sequences, targets, timestamps, node_mask, edge_inde
     real_mask = _extract_real_mask(df_original, timestamps, location_to_idx)  # (T, num_nodes)
 
     rain_series = _extract_rain_series(df_original, locations) if df_original is not None else None
-    rain_multipliers, rain_flags = _rain_multipliers(
-        timestamps, rain_series,
-        Config.RAIN_WINDOW_HOURS, Config.RAIN_THRESHOLD_MULTIPLIER,
-        Config.RAIN_AMOUNT_THRESHOLD, Config.POST_RAIN_DECAY_HOURS,
-    )
+    rain_multipliers, rain_flags = _rain_multipliers(timestamps, rain_series, **rain)
 
     results = {}
     for node_idx in range(errors.shape[1]):
         site = idx_to_location.get(node_idx)
-        if site is None or site not in node_thresholds or site not in error_median or site not in error_iqr:
-            continue  # never calibrated for this node, nothing to judge against
+        if (
+            site is None
+            or site not in node_thresholds
+            or site not in error_median
+            or site not in error_iqr
+        ):
+            continue  # not calibrated for this node, no threshold to judge against
 
         real = real_mask[:, node_idx]
+        if node_mask is not None and np.ndim(node_mask) == 3:
+            # After an outage longer than the gap fill, a node isn't judged until
+            # its whole input window holds readings again
+            real = real & np.asarray(node_mask)[:, :, node_idx].all(axis=1)
         n_real = int(real.sum())
-        if n_real < MIN_TIMESTEPS_TO_JUDGE:
+        if n_real < op["min_timesteps_to_judge"]:
             results[site] = {"judged": False, "reason": "insufficient_real_data", "n_real": n_real}
             continue
 
-        real_ts = timestamps[real]
         rain_mult_real = rain_multipliers[real]
-        level_k_real = _rain_adjust_level_k(LEVEL_SHIFT_K, real_ts, rain_series)
+        level_rain = rain_mult_real if metadata.get("level_line_in_rain") else np.ones(n_real)
+        level_k_real = _rain_adjust_level_k(op["level_shift_k"], level_rain)
 
         rule1 = _rule1_forecast_residual(
-            errors[real, node_idx], error_median[site], error_iqr[site], node_thresholds[site], rain_mult_real
+            errors[real, node_idx],
+            error_median[site],
+            error_iqr[site],
+            node_thresholds[site],
+            rain_mult_real,
+            min_timesteps_over=op["min_timesteps_over"],
         )
 
-        rule2 = {"flagged": False, "n_over_threshold": 0, "longest_run": 0, "peak_deviation": float("nan")}
+        rule2 = {
+            "flagged": False,
+            "n_over_threshold": 0,
+            "longest_run": 0,
+            "peak_deviation": float("nan"),
+            "over": np.zeros(n_real, dtype=bool),
+            "score": np.full(n_real, np.nan),
+            "threshold": np.full(n_real, np.nan),
+        }
         if cond_median.get(site) is not None and cond_iqr.get(site) is not None:
-            rule2 = _rule2_level_shift(levels[real, node_idx], cond_median[site], cond_iqr[site], level_k_real)
+            rule2 = _rule2_level_shift(
+                levels[real, node_idx],
+                cond_median[site],
+                cond_iqr[site],
+                level_k_real,
+                min_timesteps_over=op["min_timesteps_over"],
+            )
 
         rules_fired = []
         if rule1["flagged"]:
             rules_fired.append("forecast_residual")
         if rule2["flagged"]:
             rules_fired.append("level_shift")
+
+        # Scattered back onto the full time axis, because the rules only saw
+        # this node's real timesteps and a caller holds every timestep.
+        over_timesteps = np.zeros(len(timestamps), dtype=bool)
+        over_timesteps[real] = rule1["over"] | rule2["over"]
+
+        # Same scatter per rule. An alert can then say when each one crossed,
+        # not only when either did.
+        for rule in (rule1, rule2):
+            per_rule = np.zeros(len(timestamps), dtype=bool)
+            per_rule[real] = rule["over"]
+            rule["over_timesteps"] = per_rule
 
         results[site] = {
             "judged": True,
@@ -302,6 +366,9 @@ def detect_anomalies(model, sequences, targets, timestamps, node_mask, edge_inde
             "rule1": rule1,
             "rule2": rule2,
             "n_real": n_real,
+            "over_timesteps": over_timesteps,
+            # Which timesteps the rules' per-step arrays line up with
+            "real_timesteps": real,
         }
 
     return results, rain_flags

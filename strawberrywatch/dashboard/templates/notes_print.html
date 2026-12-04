@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Notes{% endblock %}
+{% block width %} narrow{% endblock %}
+{% block body_attrs %} data-sw-print="yes"{% endblock %}
+{% block content %}
+<div class="sw-print-help">
+  <p>To save as a PDF, choose <strong>Save as PDF</strong> as the printer.</p>
+  <div class="sw-buttons">
+    <button type="button" class="sw-button" id="sw-print">Print</button>
+    <a href="{{ back }}">Back to notes</a>
+  </div>
+</div>
+
+<h1>StrawberryWatch notes</h1>
+<p class="muted">{{ summary }}</p>
+{% for d in days %}
+  <section class="sw-print-day">
+    {% for n in d.notes %}
+      {% set item = n.item %}
+      <article class="sw-print-note">
+        {#- Inside the first note, which keeps a page from ending on a day's heading -#}
+        {% if loop.first %}<h2>{{ d.label }}</h2>{% endif %}
+        <p class="sw-print-note__when">{{ n.clock }}{% if n.author %}, {{ n.author }}{% endif %}</p>
+        <blockquote>{{ n.text }}</blockquote>
+        <dl class="sw-summary">
+          <div class="sw-summary__row"><dt>Alert</dt><dd>{{ item.label | capitalize }} alert at {{ item.site_name }}</dd></div>
+          <div class="sw-summary__row"><dt>Started</dt><dd>{{ item.when }}, flagged by {{ item.title }}</dd></div>
+          <div class="sw-summary__row"><dt>Details</dt><dd>{{ item.happened }}</dd></div>
+          {% if item.extras %}
+            <div class="sw-summary__row"><dt>Support modules</dt><dd>{% for line in item.extras %}<p>{{ line }}</p>{% endfor %}</dd></div>
+          {% endif %}
+        </dl>
+        {% if n.chart %}
+          {{ sw.chart_data("chart-note-" ~ n.id, n.chart) }}
+          <div class="sw-chart" data-sw-chart="score" data-sw-source="chart-note-{{ n.id }}" role="img" aria-label="{{ item.title }}'s score for {{ item.label }} against the alert line"></div>
+        {% else %}
+          <p class="small muted">Chart not available. Scores are only kept for 30 days.</p>
+        {% endif %}
+      </article>
+    {% endfor %}
+  </section>
+{% else %}
+  <p>No notes selected.</p>
+{% endfor %}
+{% endblock %}

@@ -1,14 +1,15 @@
-# These are connectivity smoke checks, not assertions about correctness. Every
-# one of them hits a live endpoint, so a pass means the network and credentials
-# worked today and a failure may be an outage rather than a regression. Four of
-# them (test_api, test_nws, test_sql, test_integration) return a bool instead of
-# asserting, which pytest reports as PytestReturnNotNoneWarning and, more to the
-# point, means they pass whatever the endpoint returns. Do not read a green run
-# here as the clients being verified.
+# Connectivity smoke checks against live endpoints, not correctness tests. A pass means the
+# network and credentials worked today, and a failure may be an outage. Four return a bool
+# instead of asserting and pass whatever the endpoint says. Marked live, so the suite leaves
+# them out unless run with -m live
 import argparse
 import sys
 import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+pytestmark = pytest.mark.live
 
 
 def banner(title):
@@ -38,19 +39,23 @@ def show_df(df, label):
 
 
 def test_imports():
-    banner("Layer 0: imports")
+    banner("Imports")
     from strawberrywatch.config import Config  # noqa: F401
+
     print("  strawberrywatch.config        :)")
     from strawberrywatch.ingest import api_client  # noqa: F401
+
     print("  strawberrywatch.ingest.api_client     :)")
     from strawberrywatch.ingest import sql_client  # noqa: F401
+
     print("  strawberrywatch.ingest.sql_client     :)")
     from strawberrywatch.ingest import weather_client  # noqa: F401
+
     print("  strawberrywatch.ingest.weather_client  :)")
 
 
 def test_config():
-    banner("Layer 1: Config loads")
+    banner("Config loads")
     from strawberrywatch.config import Config
 
     print(f"  API_BASE_URL    = {Config.API_BASE_URL}")
@@ -72,18 +77,18 @@ def test_config():
 
 
 def test_api():
-    banner("Layer 2a: API client")
-    from strawberrywatch.ingest.api_client import fetch_creek_data, fetch_network_snapshot
+    banner("API client")
     from strawberrywatch.config import Config
+    from strawberrywatch.ingest.api_client import fetch_creek_data, fetch_network_snapshot
 
-    end   = datetime.now(timezone.utc)
+    end = datetime.now(UTC)
     start = end - timedelta(days=2)
 
-    print(f"\n  fetch_creek_data('oxford', last 2 days)")
+    print("\n  fetch_creek_data('oxford', last 2 days)")
     df = fetch_creek_data("oxford", start, end)
     show_df(df, "single-site")
 
-    print(f"\n  fetch_network_snapshot(last 2 days)")
+    print("\n  fetch_network_snapshot(last 2 days)")
     df_net = fetch_network_snapshot(start, end)
     show_df(df_net, "network")
 
@@ -94,17 +99,17 @@ def test_api():
     sites_seen = sorted(df_net["station_id"].unique()) if "station_id" in df_net.columns else []
     print(f"  sites returned: {sites_seen}")
     expected = set(Config.LOCATIONS)
-    missing  = expected - set(sites_seen)
+    missing = expected - set(sites_seen)
     if missing:
         print(f"  missing sites: {sorted(missing)}")
     return True
 
 
 def test_nws():
-    banner("Layer 2b: NWS weather client")
+    banner("NWS weather client")
     from strawberrywatch.ingest.weather_client import fetch_nws_weather
 
-    end   = datetime.now(timezone.utc)
+    end = datetime.now(UTC)
     start = end - timedelta(days=2)
 
     df = fetch_nws_weather(start, end)
@@ -124,22 +129,24 @@ def test_nws():
 
 
 def test_sql():
-    banner("Layer 2c: SQL client")
-    from strawberrywatch.ingest.sql_client import fetch_creek_data_sql, fetch_network_snapshot_sql
+    banner("SQL client")
     from strawberrywatch.config import Config
+    from strawberrywatch.ingest.sql_client import fetch_creek_data_sql, fetch_network_snapshot_sql
 
-    if not all([Config.MYSQL_HOST, Config.MYSQL_USER, Config.MYSQL_PASSWORD, Config.MYSQL_DATABASE]):
+    if not all(
+        [Config.MYSQL_HOST, Config.MYSQL_USER, Config.MYSQL_PASSWORD, Config.MYSQL_DATABASE]
+    ):
         print("  MYSQL_* env vars not all set, skipping SQL test")
         return False
 
-    end   = datetime.now(timezone.utc)
+    end = datetime.now(UTC)
     start = end - timedelta(days=2)
 
-    print(f"\n  fetch_creek_data_sql('oxford', last 2 days)")
+    print("\n  fetch_creek_data_sql('oxford', last 2 days)")
     df = fetch_creek_data_sql("oxford", start, end)
     show_df(df, "single-site")
 
-    print(f"\n  fetch_network_snapshot_sql(last 2 days)")
+    print("\n  fetch_network_snapshot_sql(last 2 days)")
     df_net = fetch_network_snapshot_sql(start, end)
     show_df(df_net, "network")
 
@@ -153,16 +160,16 @@ def test_sql():
 
 
 def test_integration():
-    banner("Layer 3: timestamp alignment between sources")
+    banner("Timestamp alignment between sources")
     from strawberrywatch.ingest.api_client import fetch_network_snapshot
     from strawberrywatch.ingest.weather_client import fetch_nws_weather
 
-    end   = datetime.now(timezone.utc)
+    end = datetime.now(UTC)
     start = end - timedelta(days=2)
 
     print("  pulling creek (API) + weather (NWS) for the same 2-day window...")
     df_creek = fetch_network_snapshot(start, end)
-    df_nws   = fetch_nws_weather(start, end)
+    df_nws = fetch_nws_weather(start, end)
 
     if df_creek.empty:
         print("  creek data was empty, can't test merge")
@@ -172,8 +179,8 @@ def test_integration():
         return False
 
     creek_times = df_creek["timestamp"].dt.floor("h").unique()
-    nws_times   = df_nws.index.floor("h").unique()
-    overlap     = set(creek_times) & set(nws_times)
+    nws_times = df_nws.index.floor("h").unique()
+    overlap = set(creek_times) & set(nws_times)
 
     print(f"  creek hourly buckets: {len(creek_times)}")
     print(f"  nws   hourly buckets: {len(nws_times)}")
@@ -187,11 +194,11 @@ def test_integration():
 
 
 TESTS = {
-    "imports":     test_imports,
-    "config":      test_config,
-    "api":         test_api,
-    "nws":         test_nws,
-    "sql":         test_sql,
+    "imports": test_imports,
+    "config": test_config,
+    "api": test_api,
+    "nws": test_nws,
+    "sql": test_sql,
     "integration": test_integration,
 }
 

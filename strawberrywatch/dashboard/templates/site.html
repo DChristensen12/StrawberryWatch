@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ site | site_name }}{% endblock %}
+{% block content %}
+<a class="back-link" href="{{ url_for('main.overview') }}">Overview</a>
+{% if site | site_place %}<p class="caption">{{ site | site_place }}</p>{% endif %}
+<h1>{{ site | site_name }}</h1>
+<p>{{ sw.status(status.key, status.text) }}</p>
+<p>
+  {% if watched_by %}Models: {{ watched_by | join(', ') }}.{% else %}No models check this site.{% endif %}
+  {% if entry.downstream %}Downstream: <a href="{{ url_for('main.site', site=entry.downstream) }}">{{ entry.downstream | site_name }}</a>.{% endif %}
+</p>
+
+<h2>Sensors</h2>
+<p>Last 72 hours. A line breaks where data stopped for more than 6 hours.</p>
+<div class="sw-table-scroll">
+  <table class="sw-table">
+    <caption class="visually-hidden">Sensors at {{ site | site_name }}</caption>
+    <thead>
+      <tr><th scope="col">Sensor</th><th scope="col">Last 72 hours</th><th scope="col">Latest value</th><th scope="col">Updated</th></tr>
+    </thead>
+    <tbody>
+      {% for line in lines %}
+        <tr>
+          <th scope="row">{{ line.label | capitalize }}</th>
+          <td>
+            {{ sw.chart_data("spark-" ~ line.column, line) }}
+            <div class="sw-spark" data-sw-chart="spark" data-sw-source="spark-{{ line.column }}"></div>
+          </td>
+          <td class="num">{{ line.last_text }}</td>
+          <td class="num">{{ line.when }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

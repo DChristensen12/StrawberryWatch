@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Iterator
 
-import pandas as pd
 import mysql.connector
+import pandas as pd
 from mysql.connector import Error as MySQLError
 
 from strawberrywatch.config import Config
@@ -16,15 +16,38 @@ logger = logging.getLogger(__name__)
 
 
 @contextmanager
-def _connect() -> Iterator[mysql.connector.MySQLConnection]:
-    """Open a MySQL connection from Config; always closes."""
+def _connect(credentials=None) -> Iterator[mysql.connector.MySQLConnection]:
+    """
+    Opens a MySQL connection from Config, or from a credentials dict (host, port,
+    user, password, database) when given. Always closes.
+    """
+    if credentials is not None:
+        conn = mysql.connector.connect(
+            host=credentials["host"],
+            port=int(credentials.get("port") or 3306),
+            user=credentials["user"],
+            password=credentials["password"],
+            database=credentials["database"],
+            connection_timeout=30,
+        )
+        try:
+            yield conn
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        return
+
     missing = [
-        name for name, val in [
-            ("MYSQL_HOST",              Config.MYSQL_HOST),
-            ("MYSQL_DATABASE_USER",     Config.MYSQL_USER),
+        name
+        for name, val in [
+            ("MYSQL_HOST", Config.MYSQL_HOST),
+            ("MYSQL_DATABASE_USER", Config.MYSQL_USER),
             ("MYSQL_DATABASE_PASSWORD", Config.MYSQL_PASSWORD),
-            ("MYSQL_DATABASE_NAME",     Config.MYSQL_DATABASE),
-        ] if not val
+            ("MYSQL_DATABASE_NAME", Config.MYSQL_DATABASE),
+        ]
+        if not val
     ]
     if missing:
         raise RuntimeError(
@@ -49,17 +72,17 @@ def _connect() -> Iterator[mysql.connector.MySQLConnection]:
             pass
 
 
-# Site-to-table-name resolution (mirrors creek_data.py lines 483-489)
+# Site to table names
 
 # Sites whose production table names preserve capitalization. Extend if
-# more MMW sites come online.
+# more sites come online.
 _SITE_TABLE_OVERRIDES = {
     "scnf010": "SCNF010",
 }
 
 
 def _table_name_for_site(site_code: str) -> str:
-    """Converts a site code to the MySQL table name, handling capitalization edge cases."""
+    """Convert a site code to the MySQL table name, handling capitalization edge cases."""
     if not isinstance(site_code, str) or not site_code:
         raise ValueError(f"Invalid site_code: {site_code!r}")
     lowered = site_code.lower()
@@ -68,57 +91,96 @@ def _table_name_for_site(site_code: str) -> str:
     return "".join(c if c.isalnum() or c == "_" else "_" for c in lowered)
 
 
+def _table_names_for_site(site_code: str) -> list[str]:
+    """
+    Every name a site's table might be under, the override first.
+
+    Night Heron's fetcher writes its tables lowercased and its alert daemon reads
+    them that way, but the signal that makes a table when someone adds a sensor
+    keeps the site code's case. On a server with case sensitive table names
+    SCNF010 and scnf010 are two tables, and only one of them gets the readings.
+    """
+    first = _table_name_for_site(site_code)
+    lowered = "".join(c if c.isalnum() or c == "_" else "_" for c in site_code.lower())
+    return [first] if lowered == first else [first, lowered]
+
+
 def _is_safe_identifier(name: str) -> bool:
-    """Returns True if name is a safe MySQL identifier (no injection risk)."""
+    """Return True if name is a safe MySQL identifier (no injection risk)."""
     return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", name))
 
 
-def fetch_creek_data_sql(site: str, start_time, end_time) -> pd.DataFrame:
+def ping(credentials=None) -> None:
+    """Connect and disconnect, raising if the database can't be reached with this login."""
+    with _connect(credentials) if credentials is not None else _connect() as conn:
+        conn.ping(reconnect=False)
+
+
+def fetch_creek_data_sql(site: str, start_time, end_time, credentials=None) -> pd.DataFrame:
     """
-    Pulls all sensor columns for one site from MySQL over [start_time, end_time].
+    Pull all sensor columns for one site from MySQL over [start_time, end_time].
 
     Returns a DataFrame with 'timestamp' plus every sensor column the table
-    exposes (raw MMW codes like 'Meter_Hydros21_Cond'). Column renaming to
+    exposes (raw logger codes like 'Meter_Hydros21_Cond'). Column renaming to
     internal names happens in data_loader, same as the API path.
     """
-    table = _table_name_for_site(site)
+    tables = _table_names_for_site(site)
 
     # Accept either datetime or ISO string; MySQL handles ISO strings fine.
-    start_str = start_time.strftime("%Y-%m-%d %H:%M:%S") if isinstance(start_time, datetime) else str(start_time)
-    end_str   = end_time.strftime("%Y-%m-%d %H:%M:%S")   if isinstance(end_time,   datetime) else str(end_time)
+    start_str = (
+        start_time.strftime("%Y-%m-%d %H:%M:%S")
+        if isinstance(start_time, datetime)
+        else str(start_time)
+    )
+    end_str = (
+        end_time.strftime("%Y-%m-%d %H:%M:%S") if isinstance(end_time, datetime) else str(end_time)
+    )
 
+    df, missing = None, []
     try:
-        with _connect() as conn:
+        # No argument without a login, same as every caller before the dashboard
+        with _connect(credentials) if credentials is not None else _connect() as conn:
             cursor = conn.cursor(buffered=True)
             try:
-                try:
-                    cursor.execute(f"SHOW COLUMNS FROM `{table}`")
-                except MySQLError as e:
-                    logger.error(f"[{site}] table `{table}` not accessible: {e}")
-                    return pd.DataFrame()
+                for table in tables:
+                    try:
+                        cursor.execute(f"SHOW COLUMNS FROM `{table}`")
+                    except MySQLError as e:
+                        missing.append((table, e))
+                        continue
 
-                available = [row[0] for row in cursor.fetchall()]
-                if "timestamp" not in available:
-                    logger.error(f"[{site}] table `{table}` has no 'timestamp' column")
-                    return pd.DataFrame()
+                    available = [row[0] for row in cursor.fetchall()]
+                    if "timestamp" not in available:
+                        logger.error(f"[{site}] table `{table}` has no 'timestamp' column")
+                        continue
 
-                # Safety check on identifier characters before string-interpolating.
-                safe_cols = [c for c in available if _is_safe_identifier(c)]
-                unsafe = set(available) - set(safe_cols)
-                if unsafe:
-                    logger.warning(f"[{site}] skipping unsafe column names: {sorted(unsafe)}")
+                    # Safety check on identifier characters before string-interpolating.
+                    safe_cols = [c for c in available if _is_safe_identifier(c)]
+                    unsafe = set(available) - set(safe_cols)
+                    if unsafe:
+                        logger.warning(f"[{site}] skipping unsafe column names: {sorted(unsafe)}")
 
-                select_sql = ", ".join(f"`{c}`" for c in safe_cols)
-                query = (
-                    f"SELECT {select_sql} FROM `{table}` "
-                    f"WHERE `timestamp` >= %s AND `timestamp` <= %s "
-                    f"ORDER BY `timestamp` ASC"
-                )
-                df = pd.read_sql(query, conn, params=(start_str, end_str))
+                    select_sql = ", ".join(f"`{c}`" for c in safe_cols)
+                    # Both identifiers are reduced to [A-Za-z0-9_] above, and the values go in as %s
+                    query = (
+                        f"SELECT {select_sql} FROM `{table}` "  # nosec B608
+                        f"WHERE `timestamp` >= %s AND `timestamp` <= %s "
+                        f"ORDER BY `timestamp` ASC"
+                    )
+                    df = pd.read_sql(query, conn, params=(start_str, end_str))
+                    # Nothing under one spelling can mean the readings went to the other
+                    if not df.empty:
+                        break
             finally:
                 cursor.close()
     except Exception as e:
         logger.error(f"[{site}] SQL query failed: {e}", exc_info=True)
+        return pd.DataFrame()
+
+    if df is None:
+        if missing:
+            names = " or ".join(f"`{table}`" for table, _ in missing)
+            logger.error(f"[{site}] table {names} not accessible: {missing[-1][1]}")
         return pd.DataFrame()
 
     if df.empty:
@@ -138,7 +200,7 @@ def fetch_creek_data_sql(site: str, start_time, end_time) -> pd.DataFrame:
 
 def fetch_network_snapshot_sql(start_time, end_time) -> pd.DataFrame:
     """
-    Pulls data for every site in Config.LOCATIONS and concatenates them.
+    Pull data for every site in Config.LOCATIONS and concatenate them.
     Same shape as api_client.fetch_network_snapshot.
     """
     frames = []

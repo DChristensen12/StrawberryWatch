@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from functools import reduce
-from typing import List, Optional
 
 import pandas as pd
 import requests
@@ -32,11 +31,8 @@ def _fetch_single_var(
     headers: dict,
 ) -> pd.DataFrame:
     """
-    Pulls one (site, sensor) pair from the API. Returns a DataFrame with
-    'timestamp' and one sensor column, or empty on any failure.
-
-    One request per sensor because the API only honors the last 'vars' param
-    when multiple are given.
+    One (site, sensor) pair from the API, as 'timestamp' plus one sensor
+    column, or empty on any failure.
     """
     params = [
         ("site", site),
@@ -45,9 +41,7 @@ def _fetch_single_var(
         ("vars", var_name),
     ]
     try:
-        response = requests.get(
-            Config.API_BASE_URL, headers=headers, params=params, timeout=60
-        )
+        response = requests.get(Config.API_BASE_URL, headers=headers, params=params, timeout=60)
     except requests.exceptions.Timeout:
         logger.error(f"[{site}/{var_name}] API request timed out after 60s")
         return pd.DataFrame()
@@ -57,15 +51,14 @@ def _fetch_single_var(
 
     if response.status_code != 200:
         logger.error(
-            f"[{site}/{var_name}] API returned {response.status_code}: "
-            f"{response.text[:200]}"
+            f"[{site}/{var_name}] API returned {response.status_code}: {response.text[:200]}"
         )
         return pd.DataFrame()
 
     data = response.json()
     if not data:
         # Site doesn't expose this column, or no observations in window.
-        # Either way: not an error, just nothing to merge.
+        # Either way: not an error, just no rows to merge.
         logger.debug(f"[{site}/{var_name}] no rows")
         return pd.DataFrame()
 
@@ -83,26 +76,30 @@ def fetch_creek_data(
     site: str,
     start_time,
     end_time,
-    variables: Optional[List[str]] = None,
+    variables: list[str] | None = None,
+    token: str | None = None,
 ) -> pd.DataFrame:
     """
-    Queries the Strawberry Creek API for one site over [start_time, end_time].
+    Query the Strawberry Creek API for one site over [start_time, end_time].
 
     Makes one HTTP request per sensor column and merges them on timestamp.
     Returns a DataFrame with 'timestamp', 'station_id', and one column per
     available sensor. Sensors the site doesn't expose are just absent, no error.
+
+    token overrides SCMG_API_TOKEN from .env.
     """
     headers = {}
-    if Config.API_TOKEN:
-        headers["Authorization"] = f"Token {Config.API_TOKEN}"
+    token = token or Config.API_TOKEN
+    if token:
+        headers["Authorization"] = f"Token {token}"
 
     start_str = (
         start_time.strftime("%Y-%m-%dT%H:%M:%S")
-        if isinstance(start_time, datetime) else str(start_time)
+        if isinstance(start_time, datetime)
+        else str(start_time)
     )
     end_str = (
-        end_time.strftime("%Y-%m-%dT%H:%M:%S")
-        if isinstance(end_time, datetime) else str(end_time)
+        end_time.strftime("%Y-%m-%dT%H:%M:%S") if isinstance(end_time, datetime) else str(end_time)
     )
 
     vars_to_request = variables if variables else _DEFAULT_VARS
@@ -123,22 +120,16 @@ def fetch_creek_data(
     )
 
     merged["timestamp"] = pd.to_datetime(merged["timestamp"], utc=True, errors="coerce")
-    merged = (
-        merged.dropna(subset=["timestamp"])
-              .sort_values("timestamp")
-              .reset_index(drop=True)
-    )
+    merged = merged.dropna(subset=["timestamp"]).sort_values("timestamp").reset_index(drop=True)
     merged["station_id"] = site
 
-    logger.info(
-        f"[{site}] fetched {len(merged):,} rows × {len(merged.columns) - 2} sensors"
-    )
+    logger.info(f"[{site}] fetched {len(merged):,} rows × {len(merged.columns) - 2} sensors")
     return merged
 
 
 def fetch_network_snapshot(start_time, end_time) -> pd.DataFrame:
     """
-    Pulls data for every site in Config.LOCATIONS and concatenates them.
+    Pull data for every site in Config.LOCATIONS and concatenate them.
     Same shape as sql_client.fetch_network_snapshot_sql.
     """
     frames = []
