@@ -570,7 +570,8 @@ class Store:
     @staticmethod
     def _columns(db, table, site):
         """A site's column names in raw_readings or screened."""
-        rows = db.execute(f"SELECT DISTINCT col FROM {table} WHERE site = ?", (site,))
+        # table is one of those two names, never input, and the site goes in as a value
+        rows = db.execute(f"SELECT DISTINCT col FROM {table} WHERE site = ?", (site,))  # nosec B608
         return [r["col"] for r in rows.fetchall()]
 
     def _newest(self, db, site, since, until, cols=None):
@@ -649,8 +650,9 @@ class Store:
         with self.db() as db:
             cols = self._columns(db, "screened", site)
             if cols:
+                # Only a ? per column goes into the string, and the columns go in as values
                 db.execute(
-                    f"DELETE FROM screened WHERE site = ? AND col IN ({', '.join('?' * len(cols))}) "
+                    f"DELETE FROM screened WHERE site = ? AND col IN ({', '.join('?' * len(cols))}) "  # nosec B608
                     "AND time >= ? AND time <= ?",
                     (site, *cols, since, until),
                 )
@@ -669,8 +671,9 @@ class Store:
         if not cols:
             return []
         with self.db() as db:
+            # Only a ? per column goes into the string, and the columns go in as values
             rows = db.execute(
-                "SELECT s.col, s.time, r.value FROM screened s JOIN raw_readings r "
+                "SELECT s.col, s.time, r.value FROM screened s JOIN raw_readings r "  # nosec B608
                 "ON r.site = s.site AND r.col = s.col AND r.time = s.time "
                 "AND r.fetched_at = s.raw_fetched_at "
                 f"WHERE s.site = ? AND s.col IN ({', '.join('?' * len(cols))}) "
@@ -685,8 +688,9 @@ class Store:
             cols = list(cols) if cols is not None else self._columns(db, "screened", site)
             if not cols:
                 return []
+            # Only a ? per column goes into the string, and the columns go in as values
             rows = db.execute(
-                "SELECT col, time, flag, tests FROM screened WHERE site = ? "
+                "SELECT col, time, flag, tests FROM screened WHERE site = ? "  # nosec B608
                 f"AND col IN ({', '.join('?' * len(cols))}) AND time >= ? AND time <= ? "
                 "ORDER BY time",
                 (site, *cols, since, until),
