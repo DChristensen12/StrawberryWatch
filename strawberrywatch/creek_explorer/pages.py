@@ -148,7 +148,9 @@ class Pages:
         creek_text = None
         storm = current if raining else last_real
         if storm is not None and (raining or days <= 6):
-            depth = self.readings.good(st.WEILL_HALL.store_id, storm.start - 6 * HOUR, now)["depth"]
+            depth = self.readings.series(
+                st.WEILL_HALL.store_id, "depth", storm.start - 6 * HOUR, now
+            )
             newest = nb.latest(depth, now, stale)
             pre = nb.middle(nb.before(depth, storm.start).to_numpy())
             up = nb.rising(depth[depth.index <= now])
@@ -208,7 +210,7 @@ class Pages:
 
         site, depth, before_window = None, None, None
         for candidate in st.DEPTH_SITES:
-            series = self.readings.good(candidate.store_id, start - 6 * HOUR, now)["depth"]
+            series = self.readings.series(candidate.store_id, "depth", start - 6 * HOUR, now)
             if len(series[series.index >= start]):
                 site, before_window = candidate, series
                 depth = series[series.index >= start]
@@ -379,9 +381,9 @@ class Pages:
         }
 
     def _year_parts(self, today):
-        temperature = self.readings.good(st.WICKSON.store_id, None, nb.midnight(today))[
-            "temperature"
-        ]
+        temperature = self.readings.series(
+            st.WICKSON.store_id, "temperature", None, nb.midnight(today)
+        )
         band = nb.past_years_band(temperature, today.year)
         months = nb.monthly_middles(temperature, today.year, today.month - 1)
         return band, months
@@ -432,12 +434,12 @@ class Pages:
         """Each month's typical conductivity at the Wickson Footbridge over the whole record."""
         today = nb.local(now).date()
         month_start = nb.midnight(date(today.year, today.month, 1))
-        series = self.readings.good(st.WICKSON.store_id, None, month_start)["conductivity"]
+        series = self.readings.series(st.WICKSON.store_id, "conductivity", None, month_start)
         values = {}
         if len(series):
-            local_index = series.index.tz_convert(nb.PACIFIC)
+            months = series.index.tz_convert(nb.PACIFIC).month
             for month in range(12):
-                part = series[local_index.month == month + 1]
+                part = series[months == month + 1]
                 if len(part):
                     values[month] = nb.middle_to_five(part.to_numpy())
         low, high = nb.widen(values.values(), 400, 700)
@@ -497,7 +499,7 @@ class Pages:
         skips = [(s.start, s.end + pd.Timedelta(days=3)) for s in self.real_storms(rain)]
         values = {}
         for site in st.SITES:
-            series = self.readings.good(site.store_id, start, end)["conductivity"]
+            series = self.readings.series(site.store_id, "conductivity", start, end)
             series = series[series.index < end]
             for a, b in skips:
                 series = series[(series.index < a) | (series.index > b)]
@@ -590,9 +592,9 @@ class Pages:
             reach = start + pd.Timedelta(days=9)
             if following is not None:
                 reach = min(reach, following)
-            series = self.readings.good(
-                st.WEILL_HALL.store_id, storm.start - 6 * HOUR, max(end, reach)
-            )["conductivity"]
+            series = self.readings.series(
+                st.WEILL_HALL.store_id, "conductivity", storm.start - 6 * HOUR, max(end, reach)
+            )
             inside = series[(series.index >= start) & (series.index < end)]
             if (
                 len({int((t - start) / nb.QUARTER) for t in inside.index})
@@ -745,7 +747,7 @@ class Pages:
             first = self.kept(
                 f"first:{site.store_id}",
                 nb.local(now).date(),
-                lambda: self.readings.first_arrival(site.store_id, now),
+                lambda: self.readings.first_arrival(site.store_id),
             )
             return w.since(nb.local(first).date()) if first is not None else ""
         installs = [

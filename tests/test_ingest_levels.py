@@ -195,6 +195,37 @@ def test_a_changed_value_adds_a_row_and_keeps_the_old_one(store, feed):
     assert newest[(COND, when)] == 512.5
 
 
+def test_reading_some_columns_or_a_window_gives_the_same_rows(store, feed):
+    ingest.run(store, token="t")
+    every = store.raw(SITE)
+    start, end = feed.stamps[5].timestamp(), feed.stamps[9].timestamp()
+    assert store.raw(SITE, cols=[COND]) == [r for r in every if r["col"] == COND]
+    assert store.raw(SITE, start, end) == [r for r in every if start <= r["time"] <= end]
+    assert store.raw(SITE, cols=[]) == [] and store.raw("nowhere") == []
+    flags = store.screened(SITE)
+    assert store.screened(SITE, cols=[TEMP]) == [r for r in flags if r["col"] == TEMP]
+    assert store.raw_first(SITE) == min(r["time"] for r in every)
+    assert store.raw_first("nowhere") is None
+    assert store.raw_last()[SITE] == max(r["time"] for r in every)
+
+
+def test_flagged_readings_are_the_values_that_were_screened(store, feed):
+    now = time.time()
+    feed.changed[(SITE, COND, 10)] = -9999.0
+    ingest.run(store, token="t", clock=lambda: now)
+    good = store.raw_flagged(SITE, [COND, DEPTH], qc.GOOD)
+    times = {r["time"] for r in good}
+    assert {r["col"] for r in good} == {COND, DEPTH}
+    assert feed.stamps[10].timestamp() not in {r["time"] for r in good if r["col"] == COND}
+    assert feed.stamps[5].timestamp() in times
+    assert [r["time"] for r in good] == sorted(r["time"] for r in good)
+    # A changed value is screened again in the same pass, so readers get it
+    feed.changed[(SITE, COND, 5)] = 512.5
+    ingest.run(store, token="t", clock=lambda: now + 900)
+    values = {(r["col"], r["time"]): r["value"] for r in store.raw_flagged(SITE, [COND], qc.GOOD)}
+    assert values[(COND, feed.stamps[5].timestamp())] == 512.5
+
+
 def test_raw_rows_say_where_and_when_they_came_from(store, feed):
     now = time.time()
     ingest.run(store, token="t", clock=lambda: now)

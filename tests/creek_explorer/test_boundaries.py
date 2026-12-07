@@ -15,7 +15,7 @@ OFF_LIMITS = (
     "strawberrywatch.dashboard",
     "strawberrywatch.watch.decide",
 )
-STORE_CALLS = {"raw", "screened", "weather_rows", "last_ingest"}
+STORE_CALLS = {"raw", "raw_first", "raw_flagged", "weather_rows", "last_ingest"}
 WORDS = (
     "anomal",
     "alert",

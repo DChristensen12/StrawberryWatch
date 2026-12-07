@@ -54,26 +54,23 @@ class Readings:
     def __init__(self, store):
         self.store = store
 
-    def good(self, site, since=None, until=None):
+    def good(self, site, since=None, until=None, variables=tuple(COLUMNS)):
         """
         {variable: series} of the readings at a site that passed every check, in UTC.
         A reading held back or never sent is left out, and the gap it leaves stays a gap.
         """
         start = _epoch(since) if since is not None else EARLIEST
         end = _epoch(until) if until is not None else LATEST
-        passed = {
-            (row["col"], row["time"])
-            for row in self.store.screened(site, start, end)
-            if row["flag"] == GOOD
-        }
-        points = {variable: [] for variable in COLUMNS}
-        for row in self.store.raw(site, start, end):
-            if (row["col"], row["time"]) not in passed:
-                continue
-            for variable, names in COLUMNS.items():
-                if row["col"] in names:
-                    points[variable].append((row["time"], row["value"] * SCALE.get(variable, 1)))
+        names = {name: variable for variable in variables for name in COLUMNS[variable]}
+        points = {variable: [] for variable in variables}
+        for row in self.store.raw_flagged(site, names, GOOD, start, end):
+            variable = names[row["col"]]
+            points[variable].append((row["time"], row["value"] * SCALE.get(variable, 1)))
         return {variable: _series(rows) for variable, rows in points.items()}
+
+    def series(self, site, variable, since=None, until=None):
+        """One variable's readings that passed every check, as good gives them."""
+        return self.good(site, since, until, (variable,))[variable]
 
     def arrived(self, site, since, until):
         """When readings arrived at a site, any variable, whether or not they passed the checks."""
@@ -86,23 +83,14 @@ class Readings:
         cols = {row["col"] for row in rows}
         return [v for v, names in COLUMNS.items() if cols & set(names)]
 
-    def first_arrival(self, site, before):
-        """The first saved reading at a site, looking a year at a time back from before."""
-        end = pd.Timestamp(before)
-        found = None
-        # Nothing in the raw level is older than 2020, see inventory.yaml's earliest_plausible_reading
-        while end.year >= 2020:
-            start = end - pd.Timedelta(days=365)
-            rows = self.store.raw(site, start.timestamp(), end.timestamp())
-            if rows:
-                found = rows[0]["time"]
-            elif found is not None:
-                break
-            end = start
-        return None if found is None else pd.Timestamp(found, unit="s", tz="UTC")
+    def first_arrival(self, site):
+        """When the first saved reading at a site was taken, or None."""
+        first = self.store.raw_first(site)
+        return None if first is None else pd.Timestamp(first, unit="s", tz="UTC")
 
     def has_arrivals_before(self, site, when):
-        return bool(self.store.raw(site, EARLIEST, _epoch(when)))
+        first = self.store.raw_first(site)
+        return first is not None and first <= _epoch(when)
 
     def rain(self, since=None, until=None):
         """

@@ -121,6 +121,15 @@ def _rain_years(first_year):
     return series(pairs)
 
 
+def test_day_numbers_split_days_at_pacific_midnight_across_clock_changes():
+    # Every quarter hour through the night the clocks went back, Nov 1 2026
+    readings = every_quarter(datetime(2026, 10, 31, 22, 0), range(400))
+    days = nb.day_numbers(readings.index)
+    local = readings.index.tz_convert(PACIFIC).normalize()
+    assert len(set(days)) == local.nunique() == 6
+    assert all((days[1:] == days[:-1]) == (local[1:] == local[:-1]))
+
+
 def test_usual_rain_is_the_middle_of_past_rain_years():
     # Ten complete rain years, 2016 to 2025, with 10 to 100 mm by Nov 13
     assert nb.usual_by_now(_rain_years(2016), date(2026, 11, 13)) == 55.0

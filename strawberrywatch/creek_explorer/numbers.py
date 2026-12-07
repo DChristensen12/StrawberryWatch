@@ -72,6 +72,13 @@ def midnight(day):
     return pd.Timestamp(datetime.combine(day, time()), tz=PACIFIC)
 
 
+def day_numbers(index):
+    """Each time's Pacific calendar day as a whole number, for counting the days with readings."""
+    # Days from the wall clock. Much quicker than normalize() on times with a time zone
+    wall = index.tz_convert(PACIFIC).tz_localize(None)
+    return wall.as_unit("ns").asi8 // (86400 * 10**9)
+
+
 def before(series, when, hours=6):
     """The series over the hours before when, not counting when itself."""
     return series[(series.index >= when - pd.Timedelta(hours=hours)) & (series.index < when)]
@@ -178,26 +185,31 @@ def past_years_band(series, this_year, window_days=14, min_days=10, min_years=3)
     A year counts toward a month with readings on min_days days of that window, and a month
     is drawn once min_years years count.
     """
-    local_index = series.index.tz_convert(PACIFIC)
+    series = series.sort_index()
+    local_years = series.index.tz_convert(PACIFIC).year
+    past = sorted(set(local_years[local_years < this_year]))
+    # Worked out once, since every window below counts days
+    days = day_numbers(series.index)
+    values = series.to_numpy()
     band = Band({}, {}, {}, None, None)
     counted = set()
     for month in range(12):
         pooled, years = [], []
-        for year in sorted(set(local_index.year[local_index.year < this_year])):
+        for year in past:
             centre = date(year, month + 1, 15)
             start = midnight(centre - timedelta(days=window_days))
             end = midnight(centre + timedelta(days=window_days + 1))
-            inside = series[(series.index >= start) & (series.index < end)]
-            if inside.index.tz_convert(PACIFIC).normalize().nunique() < min_days:
+            a, b = series.index.searchsorted(start), series.index.searchsorted(end)
+            if len(np.unique(days[a:b])) < min_days:
                 continue
-            pooled.append(inside.to_numpy())
+            pooled.append(values[a:b])
             years.append(year)
         if len(years) < min_years:
             continue
-        values = np.concatenate(pooled)
-        band.low[month] = percentile(values, 25)
-        band.high[month] = percentile(values, 75)
-        band.middle[month] = percentile(values, 50)
+        month_values = np.concatenate(pooled)
+        band.low[month] = percentile(month_values, 25)
+        band.high[month] = percentile(month_values, 75)
+        band.middle[month] = percentile(month_values, 50)
         counted.update(years)
     if counted:
         band.first, band.last = min(counted), max(counted)
@@ -208,9 +220,12 @@ def monthly_middles(series, year, before_month, min_days=10):
     """{month: middle value} for each complete month of year before before_month with readings on min_days days."""
     out = {}
     local_index = series.index.tz_convert(PACIFIC)
+    this_year = local_index.year == year
+    months = local_index.month
+    days = day_numbers(series.index)
     for month in range(before_month):
-        mask = (local_index.year == year) & (local_index.month == month + 1)
-        if local_index[mask].normalize().nunique() >= min_days:
+        mask = this_year & (months == month + 1)
+        if len(np.unique(days[mask])) >= min_days:
             out[month] = middle(series[mask].to_numpy())
     return out
 

@@ -558,13 +558,29 @@ class Store:
             self._levels = True
         return True
 
+    # The newest version of each reading. {cols} is filled in with one ? per column
     _RAW_NEWEST = (
         "SELECT r.col, r.time, r.value, r.fetched_at, r.source FROM raw_readings r JOIN ("
         "SELECT col, time, MAX(fetched_at) AS f FROM raw_readings "
-        "WHERE site = ? AND time >= ? AND time <= ? GROUP BY col, time) m "
+        "WHERE site = ? AND col IN ({cols}) AND time >= ? AND time <= ? GROUP BY col, time) m "
         "ON r.col = m.col AND r.time = m.time AND r.fetched_at = m.f "
-        "WHERE r.site = ? ORDER BY r.time"
+        "WHERE r.site = ? AND r.col IN ({cols}) AND r.time >= ? AND r.time <= ? ORDER BY r.time"
     )
+
+    @staticmethod
+    def _columns(db, table, site):
+        """A site's column names in raw_readings or screened."""
+        rows = db.execute(f"SELECT DISTINCT col FROM {table} WHERE site = ?", (site,))
+        return [r["col"] for r in rows.fetchall()]
+
+    def _newest(self, db, site, since, until, cols=None):
+        # Both keys start (site, col, time), so a time window only narrows the search once
+        # the columns are named. Without them it reads the site's whole history
+        cols = list(cols) if cols is not None else self._columns(db, "raw_readings", site)
+        if not cols:
+            return []
+        sql = self._RAW_NEWEST.format(cols=", ".join("?" * len(cols)))
+        return db.execute(sql, (site, *cols, since, until, site, *cols, since, until)).fetchall()
 
     def save_raw(self, rows, source, fetched_at=None):
         """Appends the (site, col, time, value) rows that are new or changed, and returns them."""
@@ -576,8 +592,9 @@ class Store:
         with self.db() as db:
             for site, mine in by_site.items():
                 times = [when for _, when in mine]
-                saved = db.execute(self._RAW_NEWEST, (site, min(times), max(times), site))
-                have = {(r["col"], r["time"]): r["value"] for r in saved.fetchall()}
+                cols = {col for col, _ in mine}
+                saved = self._newest(db, site, min(times), max(times), cols)
+                have = {(r["col"], r["time"]): r["value"] for r in saved}
                 new = [
                     (col, when, v) for (col, when), v in mine.items() if have.get((col, when)) != v
                 ]
@@ -589,11 +606,20 @@ class Store:
                 added += [(site, col, when, v) for col, when, v in new]
         return added
 
-    def raw(self, site, since=EARLIEST, until=LATEST):
-        """The newest saved value of each raw reading at a site, oldest first."""
+    def raw(self, site, since=EARLIEST, until=LATEST, cols=None):
+        """The newest saved value of each raw reading at a site, oldest first. cols limits the columns."""
         with self.db() as db:
-            rows = db.execute(self._RAW_NEWEST, (site, since, until, site)).fetchall()
+            rows = self._newest(db, site, since, until, cols)
         return [dict(r) for r in rows]
+
+    def raw_first(self, site):
+        """The time of a site's oldest raw reading, or None."""
+        with self.db() as db:
+            # per column, which MySQL answers from the key without reading the rows
+            rows = db.execute(
+                "SELECT col, MIN(time) AS t FROM raw_readings WHERE site = ? GROUP BY col", (site,)
+            ).fetchall()
+        return min((r["t"] for r in rows), default=None)
 
     def raw_versions(self, site, col, when):
         """Every value saved for one raw reading, oldest fetch first."""
@@ -608,29 +634,62 @@ class Store:
     def raw_last(self):
         """{site: time of its newest raw reading}."""
         with self.db() as db:
-            rows = db.execute("SELECT site, MAX(time) AS t FROM raw_readings GROUP BY site")
-            return {r["site"]: r["t"] for r in rows.fetchall()}
+            # per column too, so MySQL can answer from the key
+            rows = db.execute(
+                "SELECT site, col, MAX(time) AS t FROM raw_readings GROUP BY site, col"
+            ).fetchall()
+        newest = {}
+        for r in rows:
+            newest[r["site"]] = max(newest.get(r["site"], r["t"]), r["t"])
+        return newest
 
     def save_screened(self, site, since, until, rows, screened_at=None):
         """Replaces a site's flags over [since, until]. Raw isn't touched."""
         screened_at = screened_at or time.time()
         with self.db() as db:
-            db.execute(
-                "DELETE FROM screened WHERE site = ? AND time >= ? AND time <= ?",
-                (site, since, until),
-            )
+            cols = self._columns(db, "screened", site)
+            if cols:
+                db.execute(
+                    f"DELETE FROM screened WHERE site = ? AND col IN ({', '.join('?' * len(cols))}) "
+                    "AND time >= ? AND time <= ?",
+                    (site, *cols, since, until),
+                )
             db.executemany(
                 "REPLACE INTO screened (site, col, time, flag, tests, raw_fetched_at, "
                 "screened_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [(site, *row, screened_at) for row in rows],
             )
 
-    def screened(self, site, since=EARLIEST, until=LATEST):
+    def raw_flagged(self, site, cols, flag, since=EARLIEST, until=LATEST):
+        """
+        The raw readings at a site whose screened flag is flag, as col, time and value, oldest
+        first. Each is the value that was screened.
+        """
+        cols = list(cols)
+        if not cols:
+            return []
         with self.db() as db:
             rows = db.execute(
-                "SELECT col, time, flag, tests FROM screened WHERE site = ? AND time >= ? "
-                "AND time <= ? ORDER BY time",
-                (site, since, until),
+                "SELECT s.col, s.time, r.value FROM screened s JOIN raw_readings r "
+                "ON r.site = s.site AND r.col = s.col AND r.time = s.time "
+                "AND r.fetched_at = s.raw_fetched_at "
+                f"WHERE s.site = ? AND s.col IN ({', '.join('?' * len(cols))}) "
+                "AND s.time >= ? AND s.time <= ? AND s.flag = ? ORDER BY s.time",
+                (site, *cols, since, until, flag),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def screened(self, site, since=EARLIEST, until=LATEST, cols=None):
+        """A site's flags over [since, until], oldest first. cols limits the columns."""
+        with self.db() as db:
+            cols = list(cols) if cols is not None else self._columns(db, "screened", site)
+            if not cols:
+                return []
+            rows = db.execute(
+                "SELECT col, time, flag, tests FROM screened WHERE site = ? "
+                f"AND col IN ({', '.join('?' * len(cols))}) AND time >= ? AND time <= ? "
+                "ORDER BY time",
+                (site, *cols, since, until),
             ).fetchall()
         return [dict(r) for r in rows]
 
