@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% block title %}Water chemistry{% endblock %}
+{% block content %}
+{% set monthly = page.monthly %}
+{% set downhill = page.downhill %}
+      <h1 style="margin: 0 0 12px; font-family: var(--display); font-size: 44px; line-height: 1.15; color: var(--heading)">Water chemistry</h1>
+      <p style="margin: 0 0 32px; max-width: 46rem; font-size: 20px; line-height: 1.5; color: var(--heading)">Examine what's in Strawberry Creek's water, and how it changes over time.</p>
+
+      <section style="background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 24px; margin: 0 0 24px; color: var(--ink)">
+        <h2 style="margin: 0 0 4px; font-family: var(--display); font-size: 26px; color: var(--ink)">What is conductivity?</h2>
+        <p style="margin: 0 0 16px; max-width: 48rem; font-size: 15px; color: var(--text)">Conductivity is a quick way to tell how much salt and mineral is dissolved in water. Rain has almost no salt or minerals in it. Tap water, which the East Bay Municipal Utility District (EBMUD) pipes in from the Sierra Nevada, has a little. By the time the creek reaches campus, it has picked up a lot more from the soil, rock and city around it.</p>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0 0 14px; font-size: 13px; color: var(--text)">
+          <span style="display: flex; align-items: center; gap: 8px"><span aria-hidden="true" style="display: inline-block; width: 14px; height: 10px; border-radius: 2px; background: var(--blue)"></span>Our sensors, now</span>
+          <span style="display: flex; align-items: center; gap: 8px"><span aria-hidden="true" style="display: inline-block; width: 14px; height: 10px; border-radius: 2px; background: #EB6834"></span>Published by others</span>
+        </div>
+        <div role="img" aria-label="{{ page.alt }}" style="display: grid; grid-template-columns: 240px 1fr; gap: 10px 16px; align-items: center; max-width: 920px">
+          {% for row in page.rows %}
+          <span style="font-size: 14px; color: var(--ink)">{{ row.name }}<span style="display: block; font-size: 12px; color: var(--muted)">{{ row.note }}</span></span>
+          {% if row.width %}
+          <span style="display: flex; align-items: center; gap: 10px"><span style="display: inline-block; flex: none; height: 16px; width: {{ row.width }}; border-radius: 0 4px 4px 0; background: {{ '#EB6834' if row.color == 'orange' else 'var(--blue)' }}"></span><span style="font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap">{{ row.text }}</span></span>
+          {% else %}
+          <span style="font-size: 13px; color: var(--muted)">No reading right now</span>
+          {% endif %}
+          {% endfor %}
+        </div>
+        <p style="margin: 10px 0 0 256px; font-size: 13px; color: var(--text)">Conductivity (µS/cm)</p>
+        <details style="margin: 16px 0 0">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--ink)">Show more detail</summary>
+          <p style="margin: 10px 0 12px; max-width: 48rem; font-size: 15px">Rain is the yearly average from the national rain chemistry station in Davis, the closest one with a long record. Tap water numbers come from EBMUD's water quality report for January to June 2025. Creek numbers are the latest readings. µS/cm (microsiemens per centimeter) is the unit for conductivity. Warm water conducts a little better than cold water, so every reading is adjusted to what it would be at 25 °C. That way readings from warm and cold days can be compared. The table below is in milligrams per liter (mg/L).</p>
+          <div style="overflow-x: auto">
+            <table style="width: 100%; max-width: 640px; border-collapse: collapse; font-size: 14px">
+              <caption style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Dissolved minerals in EBMUD tap water by treatment plant, January to June 2025</caption>
+              <thead>
+                <tr>
+                  <th scope="col" style="text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line)">In tap water</th>
+                  <th scope="col" style="text-align: right; padding: 6px 12px; border-bottom: 1px solid var(--line)">Orinda plant</th>
+                  <th scope="col" style="text-align: right; padding: 6px 0 6px 12px; border-bottom: 1px solid var(--line)">Sobrante plant</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for name, orinda, sobrante in [("Conductivity (µS/cm)", "75", "290"), ("Calcium", "5 to 6", "19 to 24"), ("Magnesium", "1", "6 to 8"), ("Sodium", "6 to 7", "21 to 26"), ("Chloride", "4 to 5", "13 to 17"), ("Sulfate", "1 to 3", "34 to 44"), ("Alkalinity, as calcium carbonate", "22 to 27", "69 to 85"), ("pH", "9.2 to 9.4", "8.3 to 8.8")] %}
+                <tr>
+                  <th scope="row" style="text-align: left; font-weight: 400; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--soft)">{{ name }}</th>
+                  <td style="text-align: right; padding: 6px 12px; border-bottom: 1px solid var(--soft); font-variant-numeric: tabular-nums">{{ orinda }}</td>
+                  <td style="text-align: right; padding: 6px 0 6px 12px; border-bottom: 1px solid var(--soft); font-variant-numeric: tabular-nums">{{ sobrante }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+
+      <section style="background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 24px; margin: 0 0 24px; color: var(--ink)">
+        <h2 style="margin: 0 0 4px; font-family: var(--display); font-size: 26px; color: var(--ink)">How does the creek change through the year?</h2>
+        <p style="margin: 0 0 16px; max-width: 48rem; font-size: 15px; color: var(--text)">This is from the Wickson Footbridge, our sensor that has been collecting data the longest. Conductivity drops in the rainy months, when storms keep watering the creek down, and rises back up as the dry season goes on.</p>
+        <div aria-hidden="true" style="display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0 0 12px; font-size: 13px; color: var(--text)">
+          <span style="display: flex; align-items: center; gap: 8px"><span style="display: inline-block; width: 18px; height: 10px; border-radius: 2px; background: var(--swatch)"></span>Rainy months, November to March</span>
+        </div>
+        <p style="margin: 0 0 8px 52px; font-size: 14px; font-weight: 700; color: var(--ink)">Conductivity (µS/cm), typical value for each month</p>
+        <div style="display: flex; gap: 8px">
+          <div aria-hidden="true" style="position: relative; flex: none; width: 44px; height: 200px; font-size: 12px; color: var(--muted)">
+            {% for label in monthly.labels %}
+            <span style="position: absolute; right: 0; top: {{ label.top }}; transform: translateY(-50%); white-space: nowrap">{{ label.text }}</span>
+            {% endfor %}
+          </div>
+          <div role="img" aria-label="{{ monthly.alt }}" style="position: relative; flex: 1; min-width: 0; height: 200px; border-left: 1px solid var(--axis); border-bottom: 1px solid var(--axis)">
+            <span style="position: absolute; top: 0; bottom: 0; left: 0.00%; width: 25.00%; background: var(--note)"></span>
+            <span style="position: absolute; top: 0; bottom: 0; left: 83.33%; width: 16.67%; background: var(--note)"></span>
+            <svg viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%">
+              <path d="{{ monthly.grid }}" vector-effect="non-scaling-stroke" style="stroke: var(--grid); stroke-width: 1; fill: none"></path>
+              {% if monthly.line %}
+              <path d="{{ monthly.line }}" vector-effect="non-scaling-stroke" style="stroke: var(--navy); stroke-width: 2; fill: none"></path>
+              {% endif %}
+            </svg>
+            {% for dot in monthly.dots %}
+            <span title="{{ dot.title }}" style="position: absolute; left: {{ dot.left }}; top: {{ dot.top }}; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #9EAE3A; box-shadow: 0 0 0 2px var(--card)"></span>
+            {% endfor %}
+          </div>
+        </div>
+        <div aria-hidden="true" style="position: relative; height: 22px; margin: 6px 0 0 52px; font-size: 12px; color: var(--muted)">
+          {% for month in ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] %}
+          <span style="position: absolute; left: {{ '%.2f' % ((loop.index0 + 0.5) / 12 * 100) }}%; top: 0; transform: translateX(-50%); white-space: nowrap">{{ month }}</span>
+          {% endfor %}
+        </div>
+        <p style="margin: 8px 0 0; font-size: 15px">Water temperature through the year is on the <a href="{{ url_for('explorer.today') }}">Today</a> page.</p>
+        {% if monthly.detail %}
+        <details style="margin: 16px 0 0">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--ink)">Show more detail</summary>
+          <p style="margin: 10px 0 0; max-width: 48rem; font-size: 15px">{{ monthly.detail }}</p>
+        </details>
+        {% endif %}
+      </section>
+
+      <section style="background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 24px; margin: 0 0 24px; color: var(--ink)">
+        <h2 style="margin: 0 0 4px; font-family: var(--display); font-size: 26px; color: var(--ink)">Does the water change as it flows downhill?</h2>
+        {% if downhill.sentences %}
+        <p style="margin: 0 0 16px; max-width: 48rem; font-size: 15px; color: var(--text)">{{ downhill.sentences }}</p>
+        {% endif %}
+        <div role="img" aria-label="{{ downhill.alt }}" style="max-width: 920px">
+          {% for group in downhill.groups %}
+          <p style="margin: 14px 0 6px; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted)">{{ group.name }}</p>
+          <div style="display: grid; grid-template-columns: 280px 1fr; gap: 8px 16px; align-items: center">
+            {% for row in group.rows %}
+            <span style="font-size: 14px; color: var(--ink)">{{ row.name }}</span>
+            {% if row.width %}
+            <span style="display: flex; align-items: center; gap: 10px"><span style="display: inline-block; flex: none; height: 16px; width: {{ row.width }}; border-radius: 0 4px 4px 0; background: var(--navy)"></span><span style="font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--green); white-space: nowrap">{{ row.value }} µS/cm</span></span>
+            {% else %}
+            <span style="font-size: 13px; color: var(--muted)">Not enough dry-weather readings</span>
+            {% endif %}
+            {% endfor %}
+          </div>
+          {% endfor %}
+        </div>
+        <p style="margin: 10px 0 0 296px; font-size: 13px; color: var(--text)">Conductivity (µS/cm) in dry weather</p>
+        <details style="margin: 16px 0 0">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--ink)">Show more detail</summary>
+          <p style="margin: 10px 0 0; max-width: 48rem; font-size: 15px">{{ downhill.detail }}</p>
+        </details>
+      </section>
+
+      <section style="background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 24px; margin: 0 0 24px; color: var(--ink)">
+        <h2 style="margin: 0 0 4px; font-family: var(--display); font-size: 26px; color: var(--ink)">What happens to the creek when it rains?</h2>
+        <p style="margin: 0 0 16px; max-width: 48rem; font-size: 15px; color: var(--text)">Rain has almost nothing dissolved in it, so a storm waters the creek down and conductivity drops. Once the rain stops, it slowly climbs back. These are the actual readings from our sensor at South Fork 3, Weill Hall.</p>
+        {% if page.storms %}
+        <div role="group" aria-label="Storm" style="display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px">
+          {% for storm in page.storms %}
+          <button type="button" class="cx-pill" data-storm-button="{{ loop.index0 }}" aria-pressed="{{ 'true' if storm.selected else 'false' }}">{{ storm.label }}</button>
+          {% endfor %}
+        </div>
+        {% for storm in page.storms %}
+        <div class="cx-storm" data-storm="{{ loop.index0 }}"{% if not storm.selected %} hidden{% endif %}>
+          <p style="margin: 0 0 4px 72px; font-size: 12px; color: var(--muted)">Rain, mm every 15 minutes</p>
+          <div style="display: flex; gap: 8px">
+            <div aria-hidden="true" style="position: relative; flex: none; width: 64px; height: 64px; font-size: 12px; color: var(--muted)">
+              <span style="position: absolute; white-space: nowrap; right: 6px; top: 56px">0 mm</span>
+              <span style="position: absolute; white-space: nowrap; right: 6px; top: -4px">{{ storm.rain_top }}</span>
+            </div>
+            <div style="position: relative; flex: 1; min-width: 0; height: 64px; border-bottom: 1px solid var(--axis)">
+              <svg viewBox="0 0 1000 64" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%">
+                <path d="{{ storm.bars }}" style="fill: var(--blue)"></path>
+              </svg>
+            </div>
+          </div>
+          <p style="margin: 14px 0 4px 72px; font-size: 12px; color: var(--muted)">Conductivity at South Fork 3, Weill Hall, microsiemens per centimeter (µS/cm)</p>
+          <div style="display: flex; gap: 8px">
+            <div aria-hidden="true" style="position: relative; flex: none; width: 64px; height: 260px; font-size: 12px; color: var(--muted)">
+              {% for label in storm.labels %}
+              <span style="position: absolute; white-space: nowrap; right: 6px; top: {{ label.top }}">{{ label.text }}</span>
+              {% endfor %}
+            </div>
+            <div style="position: relative; flex: 1; min-width: 0; height: 260px; border-bottom: 1px solid var(--axis)">
+              <svg viewBox="0 0 1000 260" preserveAspectRatio="none" role="img" aria-label="{{ storm.alt }}" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: visible">
+                <path d="{{ storm.grid }}" vector-effect="non-scaling-stroke" style="stroke: var(--grid); stroke-width: 1; fill: none"></path>
+                {% if storm.before %}
+                <path d="M0 {{ storm.before.y }} H1000" vector-effect="non-scaling-stroke" style="stroke: var(--ink2); stroke-width: 1.5; stroke-dasharray: 6 5; fill: none"></path>
+                {% endif %}
+                <path d="{{ storm.line }}" vector-effect="non-scaling-stroke" style="stroke: var(--ink); stroke-width: 2.5; fill: none"></path>
+              </svg>
+              {% if storm.low %}
+              <span style="position: absolute; width: 12px; height: 12px; margin-left: -6px; margin-top: -6px; border-radius: 50%; left: {{ storm.low.left }}; top: {{ storm.low.top }}; background: var(--ink); box-shadow: 0 0 0 2px var(--card)"></span>
+              <span style="position: absolute; white-space: nowrap; left: {{ storm.low.left }}; top: {{ storm.low.top }}; margin-left: 10px; margin-top: 4px; font-size: 13px; font-weight: 700; color: var(--ink)">{{ storm.low.text }}</span>
+              {% endif %}
+              {% if storm.before %}
+              <span style="position: absolute; white-space: nowrap; right: 4px; top: {{ storm.before.top }}; margin-top: -20px; font-size: 12px; color: var(--text)">Before the storm</span>
+              {% endif %}
+            </div>
+          </div>
+          <div aria-hidden="true" style="position: relative; height: 22px; margin: 6px 0 0 72px; font-size: 12px; color: var(--muted)">
+            {% for tick in storm.ticks %}
+            <span style="position: absolute; white-space: nowrap; left: {{ tick.left }}; transform: {{ 'none' if tick.first else 'translateX(-50%)' }}">{{ tick.text }}</span>
+            {% endfor %}
+          </div>
+          {% if storm.numbers %}
+          <dl style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0; margin: 16px 0 0; padding: 0; border-top: 1px solid var(--line)">
+            {% for label, value in storm.numbers %}
+            <div style="padding: {{ '12px 0 0' if loop.last else '12px 20px 0 0' }}">
+              <dt style="font-size: 14px; color: var(--muted)">{{ label }}</dt>
+              <dd style="margin: 0; font-size: 24px; font-weight: 800; color: var(--ink)">{{ value }}</dd>
+            </div>
+            {% endfor %}
+          </dl>
+          {% endif %}
+        </div>
+        {% endfor %}
+        {% else %}
+        <p style="margin: 0; font-size: 15px">No storms with readings from Weill Hall yet.</p>
+        {% endif %}
+        <details style="margin: 16px 0 0">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--ink)">Show more detail</summary>
+          <p style="margin: 10px 0 0; max-width: 48rem; font-size: 15px">These are conductivity readings from the South Fork 3 sensor, after our quality checks. "Before the storm" is the middle value of the 6 hours before the rain started. "Back near its starting level" means within 10% of that. Every number comes straight from the readings. Nothing is estimated.</p>
+        </details>
+      </section>
+
+      <section style="background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 24px; margin: 0 0 24px; color: var(--ink)">
+        <h2 style="margin: 0 0 4px; font-family: var(--display); font-size: 26px; color: var(--ink)">What can't we tell you?</h2>
+        <p style="margin: 0 0 16px; max-width: 48rem; font-size: 15px; color: var(--text)">There are some things this page can't tell you, either because we don't measure them or because the data isn't available yet.</p>
+        <dl style="margin: 0; padding: 0; max-width: 52rem">
+          <div style="padding: 14px 0; border-top: 1px solid var(--line)">
+            <dt style="font-weight: 700; color: var(--ink)">Bacteria</dt>
+            <dd style="margin: 2px 0 0; font-size: 15px; color: var(--text)">We don't test for bacteria, so this page can't tell you anything about them. Bacteria levels can also vary from spot to spot and day to day. Please don't drink it. Creek water isn't treated like the water from your tap.</dd>
+          </div>
+          <div style="padding: 14px 0; border-top: 1px solid var(--line)">
+            <dt style="font-weight: 700; color: var(--ink)">pH, nutrients and metals</dt>
+            <dd style="margin: 2px 0 0; font-size: 15px; color: var(--text)">Measuring these means testing water samples in a lab, which we haven't done yet.</dd>
+          </div>
+          <div style="padding: 14px 0; border-top: 1px solid var(--line)">
+            <dt style="font-weight: 700; color: var(--ink)">Trash, oil and odd colors</dt>
+            <dd style="margin: 2px 0 0; font-size: 15px; color: var(--text)">Our sensors can't see these. If you notice something, please let EH&amp;S know at <a href="mailto:ehs-ep@berkeley.edu">ehs-ep@berkeley.edu</a>. If someone is in danger, call 911.</dd>
+          </div>
+        </dl>
+      </section>
+{% endblock %}

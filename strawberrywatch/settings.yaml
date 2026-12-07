@@ -30,3 +30,8 @@ website:
   check_timeout_minutes: 7
   min_free_memory_mb: 1024
   max_models_on: 2
+
+# Creek Explorer, the public pages
+creek_explorer:
+  # A storm counts as real rain once its total reaches this many mm
+  real_rain_mm: 2.0

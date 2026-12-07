@@ -1,4 +1,4 @@
-"""The strawberrywatch command: `strawberrywatch dashboard` and `strawberrywatch workbench`."""
+"""The strawberrywatch command: `strawberrywatch dashboard`, `explorer` and `workbench`."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import threading
 import webbrowser
 
 DEFAULT_PORT = 8790
+EXPLORER_PORT = DEFAULT_PORT + 1
 
 
 def main(argv=None):
@@ -29,6 +30,20 @@ def main(argv=None):
     dash.add_argument(
         "--no-browser", action="store_true", help="Print the link instead of opening a browser tab"
     )
+    explorer_command = commands.add_parser(
+        "explorer",
+        help="Run Creek Explorer, the public site, on this computer.",
+        description="Starts Creek Explorer on this computer, showing the readings the dashboard has saved here.",
+    )
+    explorer_command.add_argument(
+        "--port",
+        type=int,
+        default=EXPLORER_PORT,
+        help=f"Port on 127.0.0.1, default {EXPLORER_PORT}",
+    )
+    explorer_command.add_argument(
+        "--no-browser", action="store_true", help="Print the link instead of opening a browser tab"
+    )
     bench = commands.add_parser(
         "workbench",
         help="Open the StrawberryWatch Model Tuner in its own window.",
@@ -40,9 +55,49 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "dashboard":
         return dashboard(args.port, not args.no_browser)
+    if args.command == "explorer":
+        return explorer(args.port, not args.no_browser)
     if args.command == "workbench":
         return workbench(args.browser)
     return 2
+
+
+def explorer(port=EXPLORER_PORT, open_browser=True):
+    try:
+        from werkzeug.serving import make_server
+
+        from strawberrywatch.creek_explorer import create_app
+    except ImportError:
+        print(
+            'Creek Explorer needs the dashboard extras: pip install "strawberrywatch[dashboard]"',
+            file=sys.stderr,
+        )
+        return 1
+
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
+    app = create_app()
+    # 127.0.0.1 only, like the dashboard
+    try:
+        server = make_server("127.0.0.1", port, app, threaded=True)
+    except OSError:
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+    url = f"http://127.0.0.1:{server.port}/"
+    print("Creek Explorer is running at:", flush=True)
+    print(f"  {url}", flush=True)
+    print("Press Ctrl+C to stop.", flush=True)
+    if open_browser:
+        threading.Timer(0.5, webbrowser.open, args=(url,)).start()
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.", flush=True)
+    finally:
+        server.server_close()
+    return 0
 
 
 def workbench(browser=False):

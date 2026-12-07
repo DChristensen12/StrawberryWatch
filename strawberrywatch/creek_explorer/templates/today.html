@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Today{% endblock %}
+{% block banner %}
+    <div style="background: var(--green-box); border-bottom: 1px solid var(--green-line)">
+      <div style="max-width: 1100px; margin: 0 auto; padding: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 20px 28px">
+        <img src="{{ url_for('static', filename='logos/strawberrywatch_crayfish.svg') }}" alt="StrawberryWatch logo" style="display: block; flex: none; width: 112px; height: 112px">
+        <div style="flex: 1 1 400px">
+          <p style="margin: 0 0 6px; font-family: var(--display); font-size: 34px; font-weight: 800; line-height: 1.1; color: var(--heading)">Creek Explorer</p>
+          <p style="margin: 0; max-width: 42rem; font-size: 16px; color: var(--heading)">The place to monitor, explore, and learn about Strawberry Creek.</p>
+        </div>
+      </div>
+    </div>
+{% endblock %}
+{% block content %}
+{% set week = page.week %}
+{% set year = page.year %}
+      <p style="margin: 0 0 8px; font-size: 14px; color: var(--muted)">{{ page.updated }}</p>
+      <h1 style="margin: 0 0 12px; font-family: var(--display); font-size: 44px; line-height: 1.15; color: var(--heading)">Strawberry Creek today</h1>
+      <p style="margin: 0 0 24px; max-width: 46rem; font-size: 20px; line-height: 1.5; color: var(--heading)">{{ page.summary }}</p>
+      <dl style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin: 0 0 32px; padding: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line)">
+        {% for label, big, small in [("Last rain", page.last_rain[0], page.last_rain[1]), ("Rain since Oct 1", page.rain_since, page.usual), ("Water temperature", page.temperature[0], page.temperature[1])] %}
+        <div style="padding: 14px 20px 14px 0">
+          <dt style="font-size: 14px; color: var(--muted)">{{ label }}</dt>
+          <dd style="margin: 0; font-size: 26px; font-weight: 800; color: var(--heading)">{{ big }}</dd>
+          {% if small %}
+          <dd style="margin: 0; font-size: 14px; color: var(--muted)">{{ small }}</dd>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </dl>
+      <p style="margin: -16px 0 32px; font-size: 15px">See every sensor's latest reading on the <a href="{{ links.map }}">Map</a>.</p>
+
+      <section style="background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 24px; margin: 0 0 24px; color: var(--ink)">
+        <h2 style="margin: 0 0 4px; font-family: var(--display); font-size: 26px; color: var(--ink)">This week</h2>
+        <p style="margin: 0 0 16px; max-width: 48rem; font-size: 15px; color: var(--text)">{{ week.sentence }}</p>
+        <div role="img" aria-label="{{ week.alt }}">
+          <p style="margin: 0 0 4px 52px; font-size: 13px; color: var(--text)">Rain at the Berkeley Lab weather station, mm per hour</p>
+          <div style="display: flex; gap: 8px">
+            <div aria-hidden="true" style="position: relative; flex: none; width: 44px; height: 70px; font-size: 12px; color: var(--muted)">
+              <span style="position: absolute; right: 0; top: 100.00%; transform: translateY(-50%); white-space: nowrap">0</span>
+              <span style="position: absolute; right: 0; top: 0.00%; transform: translateY(-50%); white-space: nowrap">{{ week.rain_top }}</span>
+            </div>
+            <div style="position: relative; flex: 1; min-width: 0; height: 70px; border-bottom: 1px solid var(--axis)">
+              {% for bar in week.bars %}
+              <span title="{{ bar.title }}" style="position: absolute; bottom: 0; left: {{ bar.left }}; width: {{ bar.width }}; height: {{ bar.height }}; background: var(--blue); border-radius: 2px 2px 0 0; min-width: 4px"></span>
+              {% endfor %}
+            </div>
+          </div>
+          <p style="margin: 14px 0 4px 52px; font-size: 13px; color: var(--text)">{{ week.title }}</p>
+          <div style="display: flex; gap: 8px">
+            <div aria-hidden="true" style="position: relative; flex: none; width: 44px; height: 180px; font-size: 12px; color: var(--muted)">
+              {% for label in week.labels %}
+              <span style="position: absolute; right: 0; top: {{ label.top }}; transform: translateY(-50%); white-space: nowrap">{{ label.text }}</span>
+              {% endfor %}
+            </div>
+            <div style="position: relative; flex: 1; min-width: 0; height: 180px; border-left: 1px solid var(--axis); border-bottom: 1px solid var(--axis)">
+              <svg viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%">
+                <path d="{{ week.grid }}" vector-effect="non-scaling-stroke" style="stroke: var(--grid); stroke-width: 1; fill: none"></path>
+                <path d="{{ week.midnights }}" vector-effect="non-scaling-stroke" style="stroke: var(--midnight); stroke-width: 1; fill: none"></path>
+                {% if week.line %}
+                <path d="{{ week.line }}" vector-effect="non-scaling-stroke" style="stroke: var(--ink); stroke-width: 2; fill: none"></path>
+                {% endif %}
+              </svg>
+              {% if week.peak %}
+              <span style="position: absolute; left: {{ week.peak.left }}; top: {{ week.peak.top }}; transform: translate(8px, -50%); font-size: 12px; font-weight: 700; color: var(--ink); white-space: nowrap">{{ week.peak.text }}</span>
+              {% endif %}
+            </div>
+          </div>
+          <div aria-hidden="true" style="position: relative; height: 22px; margin: 6px 0 0 52px; font-size: 12px; color: var(--muted)">
+            {% for tick in week.ticks %}
+            <span style="position: absolute; left: {{ tick.left }}; top: 0; transform: none; white-space: nowrap">{{ tick.text }}</span>
+            {% endfor %}
+          </div>
+        </div>
+      </section>
+
+      <section style="background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 24px; margin: 0 0 24px; color: var(--ink)">
+        <h2 style="margin: 0 0 4px; font-family: var(--display); font-size: 26px; color: var(--ink)">This time of year</h2>
+        <p style="margin: 0 0 16px; max-width: 48rem; font-size: 15px; color: var(--text)">Water temperature at the Wickson Footbridge, the sensor that has been collecting data the longest. Temperature shapes which fish and insects can live in the creek.</p>
+        <div aria-hidden="true" style="display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0 0 12px; font-size: 13px; color: var(--text)">
+          {% if year.legend %}
+          <span style="display: flex; align-items: center; gap: 8px"><span style="display: inline-block; width: 18px; height: 10px; border-radius: 2px; background: rgba(42,120,214,0.22)"></span>{{ year.legend }}</span>
+          {% endif %}
+          <span style="display: flex; align-items: center; gap: 8px"><span style="display: inline-block; width: 18px; height: 3px; background: var(--ink)"></span>{{ year.year }}</span>
+        </div>
+        {% if not year.dot %}
+        <p style="margin: -4px 0 12px; font-size: 12px; color: var(--muted)">No reading from the Wickson Footbridge right now.</p>
+        {% endif %}
+        <div style="display: flex; gap: 8px">
+          <div aria-hidden="true" style="position: relative; flex: none; width: 44px; height: 200px; font-size: 12px; color: var(--muted)">
+            {% for label in year.labels %}
+            <span style="position: absolute; right: 0; top: {{ label.top }}; transform: translateY(-50%); white-space: nowrap">{{ label.text }}</span>
+            {% endfor %}
+          </div>
+          <div role="img" aria-label="{{ year.alt }}" style="position: relative; flex: 1; min-width: 0; height: 200px; border-left: 1px solid var(--axis); border-bottom: 1px solid var(--axis)">
+            <svg viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%">
+              <path d="{{ year.grid }}" vector-effect="non-scaling-stroke" style="stroke: var(--grid); stroke-width: 1; fill: none"></path>
+              {% if year.band %}
+              <path d="{{ year.band }}" style="fill: rgba(42,120,214,0.22); stroke: none"></path>
+              {% endif %}
+              {% if year.line %}
+              <path d="{{ year.line }}" vector-effect="non-scaling-stroke" style="stroke: var(--ink); stroke-width: 2; fill: none"></path>
+              {% endif %}
+            </svg>
+            {% if year.dot %}
+            <span style="position: absolute; left: {{ year.dot.left }}; top: {{ year.dot.top }}; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--card)"></span>
+            <span style="position: absolute; left: {{ year.dot.left }}; top: {{ year.dot.top }}; transform: translate(10px, 6px); font-size: 12px; font-weight: 700; color: var(--ink); white-space: nowrap">{{ year.dot.text }}</span>
+            {% endif %}
+          </div>
+        </div>
+        <div aria-hidden="true" style="position: relative; height: 20px; margin: 6px 0 0 52px; font-size: 12px; color: var(--muted)">
+          {% for month in ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] %}
+          <span style="position: absolute; left: {{ '%.2f' % ((loop.index0 + 0.5) / 12 * 100) }}%; top: 0; transform: translateX(-50%); white-space: nowrap">{{ month }}</span>
+          {% endfor %}
+        </div>
+      </section>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; margin: 8px 0 0">
+        {% for href, title, line in [(url_for('explorer.water_chemistry'), "Water chemistry ›", "Explore what's in the creek's water and what changes it!"), (url_for('explorer.about'), "About ›", "Find out where our sensors are, how we check the data, and what the readings mean."), (links.analytics, "Analytics ›", "See readings by site, with downloadable data.")] %}
+        <a href="{{ href }}" style="display: block; padding: 18px 20px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); text-decoration: none">
+          <span style="display: block; font-size: 18px; font-weight: 700; color: var(--ink)">{{ title }}</span>
+          <span style="display: block; margin: 4px 0 0; font-size: 15px; color: var(--text)">{{ line }}</span>
+        </a>
+        {% endfor %}
+      </div>
+{% endblock %}

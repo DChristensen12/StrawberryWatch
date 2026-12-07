@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}About{% endblock %}
+{% block main_class %} cx-main--about{% endblock %}
+{% block content %}
+      <h1 style="margin: 0 0 12px; font-family: var(--display); font-size: 44px; line-height: 1.15; color: var(--heading)">About Creek Explorer</h1>
+      <p style="margin: 0 0 20px; max-width: 46rem; font-size: 20px; line-height: 1.5; color: var(--heading)">The Strawberry Creek Monitoring Group maintains the sensors in Strawberry Creek along with UC Berkeley Environment, Health &amp; Safety (EH&amp;S). The Creek Explorer condenses readings and facts about the creek into a place to monitor and understand it. To see or download readings, use <a href="{{ links.analytics }}">Analytics</a>.</p>
+      <ul style="display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 40px; padding: 0; list-style: none; font-weight: 700">
+        <li><a href="#before">Before you use this data</a></li>
+        <li><a href="#check">How we check the data</a></li>
+        <li><a href="#sensors">Sensor status and locations</a></li>
+        <li><a href="#learn">What the readings mean</a></li>
+        <li><a href="#questions">Questions</a></li>
+        <li><a href="#who">Who we are</a></li>
+      </ul>
+
+      <h2 id="before" style="margin: 0 0 8px; font-family: var(--display); font-size: 30px; color: var(--heading)">Before you use this data</h2>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; margin: 0 0 56px">
+        <div style="padding: 18px 20px; border: 1px solid var(--blue-line); border-radius: 6px; background: var(--blue-box)">
+          <h3 style="margin: 0 0 6px; font-size: 18px; color: var(--heading)">Water safety</h3>
+          <p style="margin: 0; font-size: 15px; color: var(--tint-text)">We don't test for bacteria, so this site can't tell you anything about them. Please don't drink creek water. It isn't treated like the water from your tap.</p>
+        </div>
+        <div style="padding: 18px 20px; border: 1px solid var(--blue-line); border-radius: 6px; background: var(--blue-box)">
+          <h3 style="margin: 0 0 6px; font-size: 18px; color: var(--heading)">All data is provisional</h3>
+          <p style="margin: 0; font-size: 15px; color: var(--tint-text)">Readings appear as soon as they arrive, before anyone has looked at them, so they can include errors, for example when a probe was dirty or out of the water.</p>
+        </div>
+      </div>
+
+      <h2 id="check" style="margin: 0 0 8px; font-family: var(--display); font-size: 30px; color: var(--heading)">How we check the data</h2>
+      <p style="margin: 0 0 20px; max-width: 46rem">SCMG builds, places and looks after the sensors, then monitors the creek along with EH&amp;S.</p>
+      <ol style="display: flex; flex-wrap: wrap; align-items: stretch; gap: 12px; margin: 0 0 56px; padding: 0; list-style: none">
+        {% for title, text in [("1. Measured", "Probes at each site read what that site is set up to measure, such as water temperature, conductivity, depth or dissolved oxygen."), ("2. Uploaded", "An EnviroDIY Mayfly Data Logger at each of our sites saves every reading and uploads it to our database every 15 minutes."), ("3. Checked", "Our Night Heron and StrawberryWatch systems check every reading automatically. Readings that our systems flag are checked."), ("4. Reviewed", "Group members look over flagged readings, visit the site when needed, and write down what they find. We don't edit readings.")] %}
+        <li style="flex: 1 1 180px; padding: 16px; border: 1px solid var(--green-line); border-radius: 6px; background: var(--green-box)">
+          <span style="display: block; font-weight: 700; color: var(--heading)">{{ title }}</span>
+          <span style="display: block; font-size: 15px; color: var(--tint-text)">{{ text }}</span>
+        </li>
+        {% endfor %}
+      </ol>
+
+      <h2 id="sensors" style="margin: 0 0 8px; font-family: var(--display); font-size: 30px; color: var(--heading)">Sensor status and locations</h2>
+      <p style="margin: 0 0 20px; max-width: 46rem">Every sensor sends a reading every 15 minutes. The bars show how many of each day's 96 readings arrived over the last 7 full days. Short bars usually mean a dead battery or a sensor out for cleaning. The <a href="{{ links.map }}">Map</a> shows where each sensor is located.</p>
+      <div style="overflow-x: auto; margin: 0 0 12px">
+        <table style="width: 100%; min-width: 820px; border-collapse: collapse; font-size: 15px">
+          <caption style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Sensor sites, what each measures, when it started and the share of readings received in the last 7 full days</caption>
+          <thead>
+            <tr>
+              <th scope="col" style="text-align: left; padding: 8px 16px 8px 0; font-size: 14px; border-bottom: 1px solid var(--line); color: var(--heading)">Site</th>
+              <th scope="col" style="text-align: left; padding: 8px 16px 8px 0; font-size: 14px; border-bottom: 1px solid var(--line); color: var(--heading)">Measures</th>
+              <th scope="col" style="text-align: left; padding: 8px 16px 8px 0; font-size: 14px; border-bottom: 1px solid var(--line); color: var(--heading)">Since</th>
+              <th scope="col" style="text-align: left; padding: 8px 16px 8px 0; font-size: 14px; border-bottom: 1px solid var(--line); color: var(--heading)">Last 7 full days</th>
+              <th scope="col" style="text-align: left; padding: 8px 16px 8px 0; font-size: 14px; border-bottom: 1px solid var(--line); color: var(--heading); text-align: right; padding-right: 0">Received</th>
+            </tr>
+          </thead>
+          {% for group in page.groups %}
+          <tbody>
+            <tr>
+              <th colspan="5" scope="colgroup" style="text-align: left; padding: 16px 0 6px; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted)">{{ group.name }}</th>
+            </tr>
+            {% for row in group.rows %}
+            <tr>
+              <th scope="row" style="text-align: left; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--soft); color: var(--heading)">{{ row.name }}</th>
+              <td style="padding: 10px 16px 10px 0; border-bottom: 1px solid var(--soft); font-size: 14px">{{ row.measures }}</td>
+              <td style="padding: 10px 16px 10px 0; border-bottom: 1px solid var(--soft); font-size: 14px; white-space: nowrap">{{ row.since }}</td>
+              <td style="padding: 10px 16px 10px 0; border-bottom: 1px solid var(--soft)">
+                <div role="img" aria-label="{{ row.alt }}" style="display: flex; align-items: flex-end; gap: 4px; height: 24px">
+                  {% for bar in row.bars %}
+                  {% if bar.height %}
+                  <span title="{{ bar.title }}" style="display: block; width: 14px; border-radius: 2px; box-sizing: border-box; height: {{ bar.height }}; background: var(--ink)"></span>
+                  {% else %}
+                  <span title="{{ bar.title }}" style="display: block; width: 14px; border-radius: 2px; box-sizing: border-box; height: 24px; border: 1px dashed #8A939B"></span>
+                  {% endif %}
+                  {% endfor %}
+                </div>
+              </td>
+              <td style="text-align: right; padding: 10px 0; border-bottom: 1px solid var(--soft); font-variant-numeric: tabular-nums">{{ row.received }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+          {% endfor %}
+        </table>
+      </div>
+      <p style="margin: 0 0 56px; font-size: 14px; color: var(--muted)">University House and Oxford Street are run by Balance Hydrologics. We share their readings, but the group doesn't maintain those sensors. Two sites also have oxygen sensors, which we are still checking.</p>
+
+      <h2 id="learn" style="margin: 0 0 8px; font-family: var(--display); font-size: 30px; color: var(--heading)">What the readings mean</h2>
+      <p style="margin: 0 0 20px; max-width: 46rem">What each measurement tells you about a creek.</p>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 28px 32px; margin: 0 0 56px">
+        {% for title, text in [("Water temperature", "Sets how much oxygen the water can hold and which insects and fish can live in it. Trees along the banks keep the creek cool in summer."), ("Conductivity", "How easily water carries electricity, which rises with dissolved salts and minerals. Rain has very few, so a storm lowers it for a while."), ("Water depth", "How deep the water is over each sensor. It follows rain closely, because so much of campus drains straight into the creek."), ("Rain", "Measured at the Berkeley Lab weather station in the hills above campus. We use it to show when storms happened and how much fell.")] %}
+        <div>
+          <h3 style="margin: 0 0 6px; font-size: 18px; color: var(--heading)">{{ title }}</h3>
+          <p style="margin: 0; font-size: 15px">{{ text }}</p>
+        </div>
+        {% endfor %}
+      </div>
+
+      <h2 id="questions" style="margin: 0 0 8px; font-family: var(--display); font-size: 30px; color: var(--heading)">Questions</h2>
+      <div style="margin: 0 0 24px; border-top: 1px solid var(--line)">
+        <details style="border-bottom: 1px solid var(--line); padding: 14px 0">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--heading)">Why are there gaps in the charts?</summary>
+          <p style="margin: 8px 0 0; max-width: 46rem; font-size: 15px">A gap means a sensor sent nothing, or a reading was held back for a check. We leave gaps empty instead of filling them in.</p>
+        </details>
+        <details style="border-bottom: 1px solid var(--line); padding: 14px 0">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--heading)">Why does conductivity drop when it rains?</summary>
+          <p style="margin: 8px 0 0; max-width: 46rem; font-size: 15px">Rain carries almost no dissolved minerals, so it dilutes the creek. The <a href="{{ url_for('explorer.water_chemistry') }}">Water chemistry</a> page shows how far, storm by storm.</p>
+        </details>
+        <details style="border-bottom: 1px solid var(--line); padding: 14px 0">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--heading)">What does "past years" mean on the Today page?</summary>
+          <p style="margin: 8px 0 0; max-width: 46rem; font-size: 15px">The middle half of readings at the same sensor within 2 weeks of the same date in earlier years. Creeks change a lot from one year to the next, so a range needs several years before it means much. We only show it where a sensor has at least 3 years of data, so most sites don't have it yet.</p>
+        </details>
+        <details style="border-bottom: 1px solid var(--line); padding: 14px 0">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--heading)">What time zone are the times in?</summary>
+          <p style="margin: 8px 0 0; max-width: 46rem; font-size: 15px">Pacific time, the same as the clock on campus.</p>
+        </details>
+        <details style="border-bottom: 1px solid var(--line); padding: 14px 0">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--heading)">Can I download the data?</summary>
+          <p style="margin: 8px 0 0; max-width: 46rem; font-size: 15px">Yes. The <a href="{{ links.analytics }}">Analytics page</a> has every reading from every site, with downloads.</p>
+        </details>
+        <details style="border-bottom: 1px solid var(--line); padding: 14px 0">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--heading)">What about the anomaly detection and alerting system aspect of StrawberryWatch?</summary>
+          <p style="margin: 8px 0 0; max-width: 46rem; font-size: 15px">The official version runs on the Alerts page, behind a login for SCMG and EH&amp;S only. The code is open source, so you can use it to set up your own. See <a href="{{ links.github }}">StrawberryWatch on GitHub</a>.</p>
+        </details>
+        <details style="border-bottom: 1px solid var(--line); padding: 14px 0">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--heading)">Can I use the data in a class or a paper?</summary>
+          <p style="margin: 8px 0 0; max-width: 46rem; font-size: 15px">Yes. Say that it comes from the Strawberry Creek Monitoring Group and that it is provisional. The <a href="{{ links.docs }}">Docs page</a> explains the data and how to get it through our API.</p>
+        </details>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin: 0 0 56px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 6px; background: var(--note)">
+        <p style="margin: 0"><span style="font-weight: 700; color: var(--heading)">Get the data.</span> Every reading, by site, with downloads.</p>
+        <p style="margin: 0; display: flex; flex-wrap: wrap; gap: 8px 20px; font-weight: 700"><a href="{{ links.analytics }}">Analytics ›</a><a href="{{ links.docs }}">Docs and API ›</a><a href="{{ links.github }}">Code on GitHub ›</a></p>
+      </div>
+
+      <h2 id="who" style="margin: 0 0 8px; font-family: var(--display); font-size: 30px; color: var(--heading)">Who we are</h2>
+      <p style="margin: 0 0 20px; max-width: 46rem">The Strawberry Creek Monitoring Group is a research group under UC Berkeley Environment, Health &amp; Safety (EH&amp;S). The group officially started in 2024 as an offshoot of the Strawberry Creek Restoration Program. The Green Initiative Fund (TGIF) funded the group with $20,000 in grants from 2024 to 2026.</p>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin: 0 0 20px">
+        <div style="padding: 18px; border: 1px solid var(--blue-line); border-radius: 6px; background: var(--blue-box); color: var(--tint-text)">
+          <h3 style="margin: 0 0 6px; font-size: 18px; color: var(--heading)">Curious about Night Heron?</h3>
+          <p style="margin: 0; font-size: 15px">Night Heron is the system behind strawberrycreek.org. It runs the site, stores our readings and does the first automatic checks on them. <a href="{{ links['night-heron-docs'] }}">Learn about Night Heron</a></p>
+        </div>
+        <div style="padding: 18px; border: 1px solid var(--green-line); border-radius: 6px; background: var(--green-box); color: var(--tint-text)">
+          <h3 style="margin: 0 0 6px; font-size: 18px; color: var(--heading)">StrawberryWatch is open source!</h3>
+          <p style="margin: 0; font-size: 15px">The tools we use to check the data are open source. <a href="{{ links.github }}">Code and documentation on GitHub</a></p>
+        </div>
+      </div>
+      <p style="margin: 0 0 56px">Want to help, or bring the creek into a class? Contact the group at <a href="mailto:strawberrycreekmonitoringgroup@gmail.com">strawberrycreekmonitoringgroup@gmail.com</a>.</p>
+{% endblock %}

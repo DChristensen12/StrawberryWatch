@@ -599,6 +599,83 @@ folder starts it over.
 To see the dashboard exactly as the website shows it, before anything goes on
 the website, run `python test_live_dashboard/run.py` (Appendix D).
 
+### Creek Explorer, the public pages
+
+Creek Explorer is the part of StrawberryWatch anyone can open, with no sign-in,
+at `/strawberrywatch/explorer/` on strawberrycreek.org. The top bar's
+StrawberryWatch link goes there. It shows readings and plain facts about the
+creek. It never shows what the models notice, and every page says the data is
+provisional. Its code is in `strawberrywatch/creek_explorer/`.
+
+It has three pages:
+
+- **Today** has a one-sentence summary of rain, the creek at Weill Hall and the
+  water temperature, then the last rain, rain since Oct 1 and the temperature
+  range. Below them, This week charts hourly rain and Weill Hall's depth over
+  the last 7 days, and This time of year puts this year's water temperature at
+  the Wickson Footbridge against the middle half of past years.
+- **Water chemistry** explains conductivity, then shows the Wickson
+  Footbridge's typical conductivity for each month, each site's dry-weather
+  conductivity from top to bottom of the creek, and what happened to
+  conductivity at Weill Hall in the three most recent storms.
+- **About** covers what the data can and can't be used for, how it's checked,
+  every sensor's status over the last 7 full days, what the readings mean,
+  questions and who we are. Everything on it is fixed text except the sensor
+  table.
+
+The numbers come from the same store the dashboard uses, and only from readings
+that passed every quality check. A reading that was held back or never arrived
+leaves a gap, and the pages leave it as a gap. The sensor table on About is the
+exception, since it counts what arrived, checked or not. Codornices is on
+another creek and never appears. University House and Oxford Street are run by
+Balance Hydrologics. They appear in the downhill chart and the sensor table,
+but no number for one of our own sites depends on them.
+
+Rain goes through one function, `Readings.rain` in
+`strawberrywatch/creek_explorer/data.py`. The pages name the Berkeley Lab
+weather station, but its 15-minute record isn't available to us yet, so for now
+that function reads the weather StrawberryWatch already saves. That weather
+only goes back 30 days, so "Rain since Oct 1" only counts the last 30 days and
+"Usually about ... mm by now" stays hidden until a longer record is wired in.
+Changing the source means changing that one function.
+
+A storm is a run of rain with no dry gap of 6 hours or more. It only counts as
+real rain once its total reaches `real_rain_mm` in the `creek_explorer:` block
+of `strawberrywatch/settings.yaml`, 2.0 mm to start with. Drizzle under it
+doesn't reset "No rain for 6 days" and doesn't get a storm chart. After
+changing it, restart the site.
+
+Each page is worked out again after every finished ingest, about every 15
+minutes. The slower parts are kept longer:
+
+- Once a day: the past-years band on Today, "Usually about ... mm by now", and
+  when each Balance Hydrologics site first reported.
+- Once a month: the typical conductivity for each month.
+- Once a year, on the first visit after Oct 31: the dry-weather values in the
+  downhill chart. Each sentence above that chart only shows while that year's
+  numbers back it up. When one doesn't, the log says which, with "don't back
+  up".
+
+To see it on your own computer, with the dashboard's extras installed:
+
+```
+strawberrywatch explorer
+```
+
+It opens at `http://127.0.0.1:8791/`, or another port with `--port`, and shows
+whatever readings the dashboard has saved on this computer. `--no-browser`
+prints the link without opening it. `scripts/compare_explorer_pages.py` runs it
+on the test fixture in `tests/creek_explorer/` and compares each page, pixel by
+pixel, with screenshots you point it at.
+
+The footer shows the EH&S and TGIF logos from
+`strawberrywatch/creek_explorer/static/logos/ehs_logo.svg` and `tgif_logo.svg`.
+To swap one for an official file, replace the file and keep its name. A logo of
+a different shape may need its height changed in the footer in
+`strawberrywatch/creek_explorer/templates/base.html` (36 px for EH&S, 32 px for
+TGIF). The site reads the files from the installed package, so reinstall
+StrawberryWatch on the website afterwards.
+
 ---
 
 ## 3. When it looks like the model is wrong
@@ -1662,6 +1739,27 @@ At the bottom of `app/wsgi.py`, after `application = get_wsgi_application()`, we
     from strawberrywatch.integrations.scmg_website import MOUNT, make_dashboard
 
     application = DispatcherMiddleware(application, {MOUNT: make_dashboard()})
+
+### Mounting Creek Explorer
+
+Creek Explorer, the public pages (section 2), goes in the same `DispatcherMiddleware` as the dashboard. It has no sign-in and is not wrapped in the site's login. `DispatcherMiddleware` tries the longest path first, so `/strawberrywatch/explorer` and the dashboard's `/strawberrywatch` can sit side by side. The last lines of `app/wsgi.py` become:
+
+    from strawberrywatch.integrations.scmg_website import MOUNT, make_dashboard
+    from strawberrywatch.integrations.scmg_website.explorer_mount import EXPLORER_MOUNT, make_explorer
+
+    application = DispatcherMiddleware(
+        application, {MOUNT: make_dashboard(), EXPLORER_MOUNT: make_explorer()}
+    )
+
+We install the StrawberryWatch commit that has Creek Explorer before changing `app/wsgi.py`. The other way round, the import fails and the whole site stops starting. Creek Explorer reads the same sw_ tables as the dashboard and writes nothing, so it needs no tables of its own.
+
+### Linking Creek Explorer from the navbar
+
+The site's navbar gets one item after Alerts, "StrawberryWatch", linking to Creek Explorer's Today page. In `base/templates/base/base.html`, below the Alerts link:
+
+    <a href="/strawberrywatch/explorer/" class="nav-link">StrawberryWatch</a>
+
+The navbars in `base/templates/base/api_docs.html` and `base/templates/base/login_main.html` are copies of it, and get the same item after their Alerts link.
 
 ### Limiting who can edit
 

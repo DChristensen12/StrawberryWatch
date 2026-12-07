@@ -1,0 +1,73 @@
+{#- The frame every page shares: the strawberrycreek.org bar, Creek Explorer's tabs and the
+    white footer. site-theme.js has to be the first thing in <body> so a dark page doesn't
+    flash light. -#}
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>{% block title %}{% endblock %} | Creek Explorer</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='explorer.css') }}">
+  </head>
+  <body>
+    <script src="{{ url_for('static', filename='site-theme.js') }}"></script>
+    <header>
+      <div class="cx-top">
+        <div class="cx-top__inner">
+          <a href="{{ links.home }}" aria-label="strawberrycreek.org home" class="cx-top__logo"><img src="{{ url_for('static', filename='logos/scmg-logo.png') }}" alt=""></a>
+          <button type="button" class="nav-toggle" id="navToggle" aria-controls="navLinks" aria-expanded="false" aria-label="Menu">☰</button>
+          <nav aria-label="strawberrycreek.org">
+            <ul class="cx-top__links" id="navLinks">
+              <li><a href="{{ links.home }}">Home</a></li>
+              <li><a href="{{ links.analytics }}">Analytics</a></li>
+              <li><a href="{{ links.map }}">Map</a></li>
+              <li><a href="{{ links.docs }}">Docs</a></li>
+              <li><a href="{{ links.alerts }}">Alerts</a></li>
+              <li><a href="{{ url_for('explorer.today') }}" aria-current="page">StrawberryWatch</a></li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+      <div class="cx-sub">
+        <div class="cx-sub__inner">
+          <a href="{{ url_for('explorer.today') }}" class="cx-sub__name">Creek Explorer</a>
+          <nav aria-label="Creek Explorer" class="cx-sub__nav">
+            <ul class="cx-sub__tabs">
+              <li><a href="{{ url_for('explorer.today') }}" class="cx-tab"{% if tab == 'today' %} aria-current="page"{% endif %}>Today</a></li>
+              <li><a href="{{ url_for('explorer.water_chemistry') }}" class="cx-tab"{% if tab == 'water_chemistry' %} aria-current="page"{% endif %}>Water chemistry</a></li>
+              <li><a href="{{ url_for('explorer.about') }}" class="cx-tab"{% if tab == 'about' %} aria-current="page"{% endif %}>About</a></li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+    </header>
+    {% block banner %}{% endblock %}
+    <main class="cx-main{% block main_class %}{% endblock %}">
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="cx-foot">
+      <div class="cx-foot__inner">
+        <span style="display: flex; align-items: center; gap: 12px">
+          {#- Square corners. Rounding them cuts the logo's white frame -#}
+          <img src="{{ url_for('static', filename='logos/StrawberryWatch_Logo.png') }}" alt="StrawberryWatch logo" style="display: block; flex: none; width: 48px; height: 48px">
+          <span>
+            <span style="display: block; font-size: 17px; font-weight: 800; color: #2C3E50">Creek Explorer</span>
+            <span style="display: block; font-size: 13px; color: #5F6368">All data is provisional</span>
+          </span>
+        </span>
+        <span style="display: flex; align-items: center; gap: 20px">
+          <img src="{{ url_for('static', filename='logos/scmg_logo.svg') }}" alt="Strawberry Creek Monitoring Group" style="display: block; height: 72px; width: auto">
+          <span aria-hidden="true" style="width: 1px; height: 36px; background: #D5D9DD"></span>
+          <img src="{{ url_for('static', filename='logos/ehs_logo.svg') }}" alt="UC Berkeley Environment, Health and Safety" style="display: block; height: 36px; width: auto">
+          <span aria-hidden="true" style="width: 1px; height: 36px; background: #D5D9DD"></span>
+          <img src="{{ url_for('static', filename='logos/tgif_logo.svg') }}" alt="Funded by The Green Initiative Fund" style="display: block; height: 32px; width: auto">
+        </span>
+      </div>
+    </footer>
+    <button type="button" class="dark-mode-toggle" id="toggleDarkMode" aria-pressed="false">
+      <span id="dark-mode-icon" aria-hidden="true">🌙</span>
+      <span id="mode-label">Dark Mode</span>
+    </button>
+    <script src="{{ url_for('static', filename='explorer.js') }}"></script>
+  </body>
+</html>

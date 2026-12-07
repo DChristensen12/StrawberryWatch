@@ -1,0 +1,156 @@
+/* Creek Explorer. Page layout is mostly inline in the templates. This file has the colors,
+   the frame every page shares, and the site's own menu and dark mode buttons. */
+
+@font-face {
+  font-family: "Sen";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("fonts/sen-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Sen";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("fonts/sen-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+body {
+  --bg: #FAFAFA;
+  --surface: #FFFFFF;
+  --card: #FFFFFF;
+  --note: #F2F4F6;
+  --midnight: #EEF0F2;
+  --soft: #EEEEEE;
+  --grid: #E6E9EC;
+  --swatch: #E3E7EB;
+  --line: #E0E0E0;
+  --axis: #C9CED3;
+  --heading: #2C3E50;
+  --ink: #2C3E50;
+  --link: #2C3E50;
+  --text: #4B5156;
+  --muted: #5F6368;
+  --ink2: #7B858E;
+  --tint-text: #1F2D3A;
+  --navy: #0B2571;
+  --blue: #2A78D6;
+  --green: #2E5634;
+  --green-box: #E9F1E3;
+  --green-line: #D3E0C8;
+  --blue-box: rgba(169,222,229,0.3);
+  --blue-line: rgba(169,222,229,0.9);
+  --pill-text: #FFFFFF;
+  --display: 'Sen', system-ui, sans-serif;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Sen', system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+body.dark-mode {
+  --bg: #12171C;
+  --surface: #1B2128;
+  --card: #1B2128;
+  --note: #1F262E;
+  --midnight: #1F262E;
+  --soft: #2A323B;
+  --grid: #2A323A;
+  --swatch: #2A323A;
+  --line: #36404A;
+  --axis: #4A545E;
+  --heading: #E8EDF2;
+  --ink: #E8EDF2;
+  --link: #E8EDF2;
+  --text: #C9D1D9;
+  --muted: #A3ADB7;
+  --ink2: #8C97A2;
+  --tint-text: #DCE6EE;
+  --navy: #8FB2F2;
+  --blue: #5B9EF0;
+  --green: #A9C97E;
+  --green-box: #1D2A21;
+  --green-line: #34483A;
+  --blue-box: rgba(169,222,229,0.12);
+  --blue-line: rgba(169,222,229,0.35);
+  --pill-text: #12171C;
+}
+
+a { color: var(--link); }
+a:hover { color: var(--heading); text-decoration-thickness: 2px; }
+
+/* The footer keeps its light colors in dark mode, so the logos always sit on white */
+.cx-foot {
+  --heading: #2C3E50;
+  --text: #4B5156;
+  --muted: #5F6368;
+  --line: #E0E0E0;
+  --link: #2C3E50;
+  --ink: #2C3E50;
+  position: relative;
+  border-top: 1px solid var(--line);
+  padding: 16px 24px 64px;
+  font-size: 13px;
+  color: #5F6368;
+  background: #FFFFFF;
+}
+
+/* The strawberrycreek.org bar, the same in both modes */
+.cx-top { background: #1F1F1F; color: #FFFFFF; position: relative; }
+.cx-top__inner { padding: 12px 40px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; }
+.cx-top__logo { display: flex; align-items: center; }
+.cx-top__logo img { width: 40px; height: 47px; object-fit: contain; }
+.cx-top__links { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 0; list-style: none; font-size: 16px; }
+.cx-top__links a { display: block; padding: 10px 12px; color: #FFFFFF; text-decoration: none; font-weight: 300; white-space: nowrap; }
+.cx-top__links a:hover { color: #FFFFFF; }
+.cx-top__links a[aria-current="page"] { font-weight: 700; border-bottom: 2px solid #EB796F; }
+.nav-toggle { display: none; font: inherit; font-size: 1.5rem; background: none; border: none; cursor: pointer; color: #FFFFFF; }
+
+@media (max-width: 860px) {
+  .cx-top__inner { padding: 12px 16px; }
+  .nav-toggle { display: block; }
+  .cx-top__links { position: absolute; top: 100%; left: 0; right: 0; z-index: 10; flex-direction: column; gap: 0; display: none; background: #1F1F1F; padding: 8px 16px; }
+  .cx-top__links.show { display: flex; }
+}
+
+/* Creek Explorer's own bar. The selected tab's underline floats above the bar's edge like the top bar's */
+.cx-sub { background: var(--surface); border-bottom: 1px solid var(--line); }
+.cx-sub__inner { max-width: 1100px; margin: 0 auto; padding: 0 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 36px; }
+.cx-sub__name { padding: 14px 0; font-family: var(--display); font-size: 20px; font-weight: 800; line-height: 1.15; color: var(--heading); text-decoration: none; white-space: nowrap; }
+.cx-sub__nav { flex: 1 1 520px; min-width: 0; overflow-x: auto; }
+.cx-sub__tabs { display: flex; gap: 0 26px; margin: 0; padding: 0; list-style: none; font-size: 15px; }
+.cx-tab { display: block; padding: 9px 2px 7px; margin: 5px 0; color: var(--text); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; }
+.cx-tab:hover { color: var(--heading); }
+.cx-tab[aria-current="page"] { color: var(--heading); font-weight: 700; border-bottom-color: var(--ink); }
+
+.cx-main { max-width: 1100px; margin: 0 auto; padding: 40px 24px 72px; }
+.cx-main--about { padding-top: 48px; }
+
+.cx-foot__inner { max-width: 1100px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 32px; }
+
+/* Link cards and pills. Inline colors win over a:hover, and these have none inline */
+.cx-card-link:hover { color: #2C3E50; }
+.cx-pill { font: inherit; font-size: 15px; font-weight: 700; min-height: 44px; padding: 0 18px; border-radius: 22px; cursor: pointer; border: 1px solid var(--ink); background: transparent; color: var(--ink); }
+.cx-pill[aria-pressed="true"] { background: var(--ink); color: var(--pill-text); }
+.cx-storm[hidden] { display: none; }
+.cx-hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* The site's floating dark mode button, as the dashboard has it */
+.dark-mode-toggle {
+  position: fixed; bottom: 20px; right: 20px; z-index: 1000;
+  display: flex; align-items: center; gap: 8px; padding: 8px 14px;
+  border: 1px solid var(--line); border-radius: 20px; background: var(--surface); color: var(--text);
+  font: inherit; font-size: 14px; cursor: pointer;
+}
+.dark-mode .dark-mode-toggle { background-color: #34495e; color: #ffffff; border-color: #2c3e50; }
+
+@media (max-width: 640px) {
+  .dark-mode-toggle { bottom: 12px; right: 12px; padding: 8px 10px; }
+  .dark-mode-toggle #mode-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
