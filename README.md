@@ -2,7 +2,7 @@
 
 <h1>StrawberryWatch</h1>
 
-<p>A modular anomaly detection & alerting system for monitoring the Strawberry Creek urban watershed</p>
+<p>Monitoring, anomaly detection & alerting for the Strawberry Creek urban watershed</p>
 
 <p align="center">
   <img src="assets/logos/StrawberryWatch_Logo.png" width="307">
@@ -12,7 +12,7 @@
 
 </div>
 
-This repository is the research and development counterpart to the production monitoring platform. It is where anomaly detection models are built, tested against historical events, and validated!
+StrawberryWatch is a monitoring platform for Strawberry Creek. It has anomaly detection models that send alerts to EH&S, a public creek explorer for water quality data on the SCMG website, and the Model Tuner, a local app for adjusting the models and testing them on past events!
 
 New here? Start with the [User Manual](USER_MANUAL.md). StrawberryWatch is deployed on the SCMG Website (as of 2026-10-22).
 
