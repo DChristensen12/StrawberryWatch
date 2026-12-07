@@ -210,6 +210,41 @@ def start(store, token=lambda: None, interval=None, stop=None):
     return thread, stop
 
 
+def _utc(when):
+    when = pd.Timestamp(when)
+    return when.tz_localize("UTC") if when.tzinfo is None else when.tz_convert("UTC")
+
+
+def fill_history(store, since, until=None, token=None, source=None, clock=None, chunk=CATCH_UP):
+    """
+    Fetches and screens the readings from since to until, a month at a time, and returns
+    {"rows_new": n, "chunks": k}. Saving the same month twice adds nothing.
+    """
+    # No health checks and no email. Over years of readings every old fault would look new
+    from strawberrywatch import inventory as inv
+
+    config = store.source()
+    if config is None or not sources.is_live(config["kind"]) or not store.has_levels():
+        raise RuntimeError("needs a live data source and the level tables (run setup_tables)")
+    source = source or sources.from_config(config, token=token)
+    inventory = inv.load()
+    sites = list(inventory.sites)
+    kind = RAW_SOURCE.get(source.kind, source.kind)
+    clock = clock or time.time
+    until = _utc(until if until is not None else pd.Timestamp(clock(), unit="s")).floor("s")
+    start = _utc(since)
+    added, chunks = 0, 0
+    while start < until:
+        end = min(start + chunk, until)
+        rows = load(store, transform(extract(source, sites, start, end)), kind, clock())
+        screen(store, inventory, sites, start, end, clock())
+        added += len(rows)
+        chunks += 1
+        logger.info("history %s to %s: %d new readings", start.date(), end.date(), len(rows))
+        start = end
+    return {"rows_new": added, "chunks": chunks}
+
+
 def backfill(store, raw_dir=None, clock=time.time):
     """Copies data/raw_data and the store's live readings into the raw level, once."""
     import glob

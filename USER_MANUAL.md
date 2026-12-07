@@ -1730,6 +1730,12 @@ Once, after the update, we copy the readings already in the archive and the stor
 
 The backfill reads `data/raw_data` from the StrawberryWatch checkout and does not change it. Run a second time, it adds nothing. After an outage, `--days 30` lets one pass reach further back than its usual two days.
 
+The site has no `data/raw_data`, so the backfill alone leaves the raw level with only recent readings. Creek Explorer's year charts need the whole record, which we fetch from the site's sensor database once, a month at a time:
+
+    python -m strawberrywatch.watch.ingest_once --history-since 2020-01-01
+
+It saves and screens the readings and stops. It runs no data health checks and sends no email, since over years of readings every old fault would count as new. Run a second time, it adds nothing.
+
 ### Mounting the dashboard
 
 At the bottom of `app/wsgi.py`, after `application = get_wsgi_application()`, we add:

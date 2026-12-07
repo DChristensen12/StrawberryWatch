@@ -795,3 +795,44 @@ def test_a_pause_of_every_check_tries_again_each_hour_until_one_works(store):
     assert runner.checks_paused(store, start + runner.RETRY_SECONDS + 60)
     runner.count_check(store, True, start + 2 * runner.RETRY_SECONDS)
     assert store.pref("checks_paused") == "no" and store.pref("check_failures") == "0"
+
+
+def test_history_fills_month_by_month_without_health_checks(store, capsys, monkeypatch):
+    from strawberrywatch.ingest import sql_client
+    from strawberrywatch.watch import ingest_once
+
+    first = pd.Timestamp("2026-07-01", tz="UTC")
+    every_quarter = pd.date_range(first, periods=70 * 96, freq="15min")
+    wave = 400.0 + 5 * np.sin(np.arange(len(every_quarter)) / 7)
+    asked = []
+
+    def fetch(site, start, end, credentials=None):
+        asked.append((site, start, end))
+        start, end = pd.Timestamp(start).tz_localize(None), pd.Timestamp(end).tz_localize(None)
+        inside = (every_quarter >= start.tz_localize("UTC")) & (
+            every_quarter <= end.tz_localize("UTC")
+        )
+        stamps = every_quarter[inside].tz_localize(None)
+        return pd.DataFrame({"timestamp": stamps, COND: wave[inside], "station_id": site})
+
+    monkeypatch.setattr(sql_client, "ping", lambda credentials=None: None)
+    monkeypatch.setattr(sql_client, "fetch_creek_data_sql", fetch)
+    clock = (first + pd.Timedelta(days=70)).timestamp()
+    monkeypatch.setattr(ingest.time, "time", lambda: clock)
+
+    argv = ["--history-since", "2026-07-01"]
+    assert ingest_once.main(store=store, argv=argv) == 0
+    result = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    # 70 days in 30-day pieces
+    assert result["chunks"] == 3
+    assert result["rows_new"] > 0
+    times = [r["time"] for r in store.raw(SITE)]
+    assert min(times) == first.timestamp()
+    flags = [r["flag"] for r in store.screened(SITE) if r["col"] == COND]
+    assert flags.count(qc.GOOD) > 0.9 * len(flags)
+    # It isn't an ingest pass, and it raises no sensor problems
+    assert store.last_ingest() is None
+    assert store.sensor_problems() == []
+
+    assert ingest_once.main(store=store, argv=argv) == 0
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["rows_new"] == 0

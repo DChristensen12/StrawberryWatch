@@ -27,6 +27,12 @@ def main(store=None, argv=None):
     parser.add_argument(
         "--local", action="store_true", help="use the local app's store, not the website's"
     )
+    parser.add_argument(
+        "--history-since",
+        metavar="YYYY-MM-DD",
+        help="fetch and screen every reading since this date, a month at a time, and stop. "
+        "No health checks or email",
+    )
     args = parser.parse_args(argv)
 
     began = time.time()
@@ -42,6 +48,13 @@ def main(store=None, argv=None):
         store, token, mail = store or MysqlStore(), None, ingest.WEBSITE_MAIL
         if (store.source() or {}).get("kind") != sources.SITE:
             store.set_source(sources.SITE)
+
+    if args.history_since:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+        result = ingest.fill_history(store, args.history_since, token=token)
+        result["seconds"] = round(time.time() - began, 1)
+        print(json.dumps(result), flush=True)
+        return 0
 
     result = {}
     if args.backfill:
