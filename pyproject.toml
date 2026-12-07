@@ -48,6 +48,8 @@ workbench = [
     "markdown>=3.5",
     "scipy>=1.11",
 ]
+# Calibrating Crimson Parker, scripts/calibrate_crimson_parker.py. Serving needs neither
+crimson_parker = ["numpyro>=0.15", "hmmlearn>=0.3"]
 
 [project.scripts]
 strawberrywatch = "strawberrywatch.cli:main"
@@ -58,6 +60,7 @@ include = ["strawberrywatch*"]
 [tool.setuptools.package-data]
 strawberrywatch = ["settings.yaml", "inventory.yaml", "field_log.csv"]
 "strawberrywatch.dashboard" = ["templates/*.html", "static/*", "static/*/*"]
+"strawberrywatch.creek_explorer" = ["templates/*.html", "static/*", "static/*/*"]
 "strawberrywatch.workbench" = ["copy_deck.toml", "templates/*.html", "static/*", "static/*/*"]
 "strawberrywatch.watch" = ["model_files.sha256.json", "events/events.json", "events/*/*.csv"]
 

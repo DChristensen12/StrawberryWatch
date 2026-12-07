@@ -62,7 +62,11 @@ CARDS = (
     {
         "name": "crimson_parker",
         "title": "Crimson Parker",
-        "about": "Name reserved for a future model.",
+        "about": (
+            "Predicts each sensor's readings from its own past and the other sites along "
+            "the creek, and raises an alert when a reading is out of range or a run of "
+            "readings looks like a fault or a spill. It reads storms from the creek's depth."
+        ),
         "picture": "crimson_parker.jpg",
         "alt": "A white spider on a purple iris",
     },

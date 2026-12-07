@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from strawberrywatch.serving.cobble import CobbleShoalDetector
+from strawberrywatch.serving.crimson_parker import CrimsonParkerDetector
 from strawberrywatch.serving.detector import DuskCrayfishDetector
 from strawberrywatch.serving.flame import FlameSkimmerDetector
 from strawberrywatch.serving.water_strider import WaterStriderDetector
@@ -15,6 +16,7 @@ SERVING_REGISTRY = {
     CobbleShoalDetector.name: CobbleShoalDetector,
     WaterStriderDetector.name: WaterStriderDetector,
     FlameSkimmerDetector.name: FlameSkimmerDetector,
+    CrimsonParkerDetector.name: CrimsonParkerDetector,
 }
 
 

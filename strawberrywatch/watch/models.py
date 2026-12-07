@@ -150,6 +150,43 @@ def _flame_skimmer(cls, inventory):
     return info
 
 
+def _crimson_parker(cls, inventory):
+    """
+    Its network's sites in its own order, and the sensors its calibration fitted
+    tails for. Storms are in the model, so rain settings don't move its line.
+    """
+    from strawberrywatch import paths
+    from strawberrywatch.serving.crimson_parker import CALIBRATION
+
+    path = paths.model_dir(cls.name) / CALIBRATION
+    calibration = json.loads(path.read_text()) if path.exists() else {}
+    variables = calibration.get("variables", {})
+    sites = [
+        site
+        for site in calibration.get("network", {}).get("sites", [])
+        if site in inventory.sites
+        and any(v in inventory.site(site).scored_variables for v in variables)
+    ]
+    tails = {
+        f"{site}.{variable}": entry["tests"][site]
+        for site in sites
+        for variable, entry in variables.items()
+        if site in entry["tests"] and variable in inventory.site(site).scored_variables
+    }
+    return ModelInfo(
+        name=cls.name,
+        rules=tuple(cls.RULES),
+        site_choice=tuple(cls.SITE_CHOICE),
+        sites=sites,
+        nodes=[tuple(key.split(".", 1)) for key in tails],
+        rain_default=1.0,
+        rain_mode="off",
+        min_steps=int(cls.min_steps),
+        sensitivity="rate",
+        tails=tails,
+    )
+
+
 # Sites and sensors aren't on the serving contract, and we read them here. A
 # model missing from this still lists, just with no sites.
 _DETAILS = {
@@ -157,6 +194,7 @@ _DETAILS = {
     "cobble_shoal": _cobble_shoal,
     "water_strider": _water_strider,
     "flame_skimmer": _flame_skimmer,
+    "crimson_parker": _crimson_parker,
 }
 
 

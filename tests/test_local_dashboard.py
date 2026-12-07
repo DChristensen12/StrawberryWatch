@@ -335,7 +335,7 @@ def test_a_note_from_before_notes_added_up_becomes_the_first_note(tmp_path):
     assert [(n["text"], n["written_at"]) for n in again.notes()] == [("Old note", 5.0)]
 
 
-def test_models_shows_all_six_cards_with_on_and_off_only_on_the_four_that_run(signed_in):
+def test_models_shows_all_six_cards_with_on_and_off_only_on_the_five_that_run(signed_in):
     client, _, _ = signed_in
     page = client.get("/models").data.decode()
     for name in (
@@ -347,7 +347,7 @@ def test_models_shows_all_six_cards_with_on_and_off_only_on_the_four_that_run(si
         "Crimson Parker",
     ):
         assert name in page
-    assert page.count("></span>Not available yet</span>") == 2
+    assert page.count("></span>Not available yet</span>") == 1
     assert "></span>On</span>" in page and "></span>Off</span>" in page
 
 

@@ -47,7 +47,7 @@
             </table>
           {% endif %}
         </details>
-        {% if calibrated_with %}
+        {% if calibrated_with and m.name == 'water_strider' %}
           <p class="small">Calibrated {{ calibrated_with.made }} on {{ calibrated_with.sensors }} sensors: spike window {{ calibrated_with.window }} readings, spread floor {{ (calibrated_with.floor * 100) | round | int }}% of each sensor's usual spread, daily profile {{ calibrated_with.profile_days }} days.</p>
         {% endif %}
       {% else %}
@@ -60,10 +60,16 @@
       {% if profile.alert_gaps %}
         {{ sw.text(form['gap_' ~ m.name], suffix='minutes', inputmode='decimal') }}
       {% endif %}
-      {{ sw.text(form['rain_' ~ m.name], suffix='times', inputmode='decimal') }}
-      <p>How the alert line changes during and after 6 hours of rain, as a multiple of its dry level. The shaded area is the rain.</p>
-      {{ sw.chart_data("curve-" ~ m.name, b.curve) }}
-      <div class="sw-chart sw-chart--small" data-sw-chart="rain" data-sw-source="curve-{{ m.name }}" data-sw-model="{{ m.name }}" role="img" aria-label="How far the alert line rises during and after rain"></div>
+      {% if m.rain_mode == 'off' %}
+        {{ form['rain_' ~ m.name](type='hidden') }}
+        <h3>Rain multiplier</h3>
+        <p>Not available. Rain doesn't move {{ m.title }}'s alert line.</p>
+      {% else %}
+        {{ sw.text(form['rain_' ~ m.name], suffix='times', inputmode='decimal') }}
+        <p>How the alert line changes during and after 6 hours of rain, as a multiple of its dry level. The shaded area is the rain.</p>
+        {{ sw.chart_data("curve-" ~ m.name, b.curve) }}
+        <div class="sw-chart sw-chart--small" data-sw-chart="rain" data-sw-source="curve-{{ m.name }}" data-sw-model="{{ m.name }}" role="img" aria-label="How far the alert line rises during and after rain"></div>
+      {% endif %}
 
       {% if 'leave_' ~ m.name in form %}
         {{ sw.checkboxes(form['leave_' ~ m.name], legend='Sites to leave out') }}

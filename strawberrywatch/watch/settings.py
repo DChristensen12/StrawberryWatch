@@ -71,13 +71,24 @@ RULE_WORDS = {
         "Drift test",
         "Slow drift: a moving average of how far readings are from normal.",
     ),
+    "network_range": (
+        "Range test",
+        "Out of range: how far a reading is from what the site's own past and the "
+        "other sites predicted an hour before.",
+    ),
+    "anomaly_state": (
+        "Run test",
+        "Faults and spills: how likely the recent readings are part of a run that "
+        "isn't normal, from how far each was from its prediction.",
+    ),
 }
 
 # Whole-model false alarm rates for Fewer, Balanced and More, the middle three
 # of Water_Strider.STOPS. Balanced is exactly the calibrated rate.
 PRESET_STOPS = {"fewer": 3e-5, "balanced": 1e-4, "more": 3e-4}
 
-# Allowed on with this note: Cobble Shoal from 2026-10-12, Flame Skimmer from 2026-10-16
+# Allowed on with this note: Cobble Shoal from 2026-10-12, Flame Skimmer from 2026-10-16,
+# Crimson Parker from 2026-12-02
 NOT_REVALIDATED = {
     "cobble_shoal": (
         "Cobble Shoal hasn't been retrained or re-tested since the node mask change, "
@@ -86,6 +97,10 @@ NOT_REVALIDATED = {
     "flame_skimmer": (
         "Flame Skimmer is experimental. Only one version has been trained, and its "
         "uncertainty estimate failed its own test."
+    ),
+    "crimson_parker": (
+        "Crimson Parker is experimental. Its calibration went one alarm over its false "
+        "alarm limit, and in testing it raised more false alarms in rain than Water Strider."
     ),
 }
 

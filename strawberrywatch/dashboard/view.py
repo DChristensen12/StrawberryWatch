@@ -777,7 +777,8 @@ def threshold_at(model, spec, key, rule):
         return typed
     tail = model.tails[key][rule]
     rate = (spec.get("rates") or {}).get(rule, wsm.Q_TOTAL)
-    return wsm.threshold_for(tail, wsm.per_test(rate))
+    # Each test gets an equal share of the rate, as the model's own per_test() splits it
+    return wsm.threshold_for(tail, rate / len(model.rules))
 
 
 def at_rates(rows, model, spec):
